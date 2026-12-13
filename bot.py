@@ -165,7 +165,8 @@ PALABRAS_EXTRANJERO = ["batterie", "etat", "tres bon", "avec", "seule", "vendu",
                        "per", "com caixa", "telemovel"]
 
 USAR_VINTED = True
-USAR_WALLAPOP = True
+# En GitHub, Wallapop bloquea al bot, así que allí se desactiva (ver bot.yml)
+USAR_WALLAPOP = os.environ.get("USAR_WALLAPOP", "si") != "no"
 
 # Gastos aproximados al comprar en Vinted (si la web no da el total)
 VINTED_PROTECCION_PCT = 0.05
@@ -919,6 +920,9 @@ def evaluar(sesion, a, b):
     return a.nota
 
 
+ESTADO_WEBS = {"bloqueadas": set()}
+
+
 def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda=None):
     """Revisa todas las búsquedas. Devuelve [(anuncio, búsqueda)] evaluados."""
     resultados = []
@@ -927,12 +931,17 @@ def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda
         fuentes.append(("Wallapop", buscar_wallapop))
     if USAR_VINTED:
         fuentes.append(("Vinted", buscar_vinted))
+    bloqueadas = set()
     for b in BUSQUEDAS:
         for nombre, buscar in fuentes:
+            if nombre in bloqueadas:
+                continue
             try:
                 anuncios = buscar(sesion, b)
-            except Bloqueado:
-                raise
+            except Bloqueado as e:
+                log(f"{e}: salto {nombre} en esta ronda y sigo con lo demás.")
+                bloqueadas.add(nombre)
+                continue
             except Exception as e:
                 log(f"{nombre} / {b['nombre']}: error ({e})")
                 continue
@@ -948,8 +957,10 @@ def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda
                 evaluados_aqui += 1
                 try:
                     nota = evaluar(sesion, a, b)
-                except Bloqueado:
-                    raise
+                except Bloqueado as e:
+                    log(f"{e}: salto {nombre} en esta ronda.")
+                    bloqueadas.add(nombre)
+                    break
                 except Exception as e:
                     log(f"Error evaluando {a.url}: {e}")
                     continue
@@ -961,6 +972,9 @@ def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda
                     apuntar_del_dia(a, b)
                     log(f"Aviso: {nota:.1f} · iPhone {a.modelo} · {a.precio:.0f} € · {a.url}")
             time.sleep(random.uniform(2, 5))
+    ESTADO_WEBS["bloqueadas"] = bloqueadas
+    if fuentes and bloqueadas >= {n for n, _ in fuentes}:
+        raise Bloqueado("Todas las webs han bloqueado al bot")
     return resultados
 
 
@@ -978,8 +992,13 @@ def una_ronda(sesion):
             log("Primera ejecución: memorizando los anuncios actuales (no se avisan)...")
             ronda(sesion, vistos_set, avisar=False, evaluar_nuevos=False)
             guardar_json(ARCHIVO_VISTOS, list(vistos_set))
+            webs = [n for n, activa in (("Wallapop", USAR_WALLAPOP), ("Vinted", USAR_VINTED))
+                    if activa and n not in ESTADO_WEBS["bloqueadas"]]
+            bloq = sorted(ESTADO_WEBS["bloqueadas"])
             telegram(sesion, "🤖 Bot de chollos en marcha en GitHub. Reviso cada 5–20 min y te aviso "
-                             f"de los iPhone nuevos con nota ≥ {NOTA_MINIMA_AVISO:g}/10.")
+                             f"de los iPhone nuevos con nota ≥ {NOTA_MINIMA_AVISO:g}/10.\n"
+                             f"✅ Funciona: {', '.join(webs) or 'ninguna'}"
+                             + (f"\n⛔ Me bloquea: {', '.join(bloq)}" if bloq else ""))
             return
         antes = set(vistos_set)
         res = ronda(sesion, vistos_set)
@@ -988,7 +1007,7 @@ def una_ronda(sesion):
         avisos = sum(1 for a, _ in res if a.nota >= NOTA_MINIMA_AVISO)
         log(f"Ronda hecha: {len(res)} nuevos evaluados, {avisos} avisos. IA hoy: {IA.usados}.")
         resumen_diario(sesion)
-        if MERCADO.caducado():
+        if USAR_WALLAPOP and MERCADO.caducado():
             MERCADO.actualizar(sesion)
     except Bloqueado as e:
         log(f"{e}. Lo intento en la próxima ronda.")
@@ -1015,7 +1034,7 @@ def main():
 
     global MERCADO
     MERCADO = Mercado()
-    if MERCADO.caducado():
+    if USAR_WALLAPOP and MERCADO.caducado():
         log("Estudiando precios de mercado en Wallapop (1-2 min)...")
         MERCADO.actualizar(sesion)
 
