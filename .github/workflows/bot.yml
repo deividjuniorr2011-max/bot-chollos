@@ -1,0 +1,51 @@
+name: Bot de chollos
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # cada 5 minutos (GitHub puede retrasarlo)
+  workflow_dispatch:         # botón "Run workflow" para lanzarlo a mano
+
+# Nunca dos rondas a la vez
+concurrency:
+  group: bot-chollos
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # para guardar la memoria del bot en la carpeta estado/
+
+jobs:
+  ronda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar
+        run: pip install -r requirements.txt
+
+      - name: Buscar iPhones
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELO: ${{ secrets.GEMINI_MODELO }}
+        run: python bot.py --una-ronda
+
+      - name: Guardar memoria
+        if: always()
+        run: |
+          git config user.name "bot-chollos"
+          git config user.email "bot-chollos@users.noreply.github.com"
+          git add estado/
+          if git diff --cached --quiet; then
+            echo "Nada nuevo que guardar"
+          else
+            git commit -m "Memoria del bot"
+            git pull --rebase --autostash || true
+            git push
+          fi
