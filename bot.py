@@ -190,6 +190,11 @@ RE_EMAIL = re.compile(r'[\w.+-]+@[\w-]+\.[\w.]+')
 # Precio de reventa recomendado = precio habitual x este factor (un poco por debajo para vender rápido)
 FACTOR_REVENTA_RAPIDA = 0.97
 
+# Oferta al vendedor: cuánto bajar según lo barato que esté ya el anuncio
+OFERTA_NORMAL = 0.88        # precio normal: ofrece un 12 % menos
+OFERTA_SI_YA_BARATO = 0.94  # ya está un 20 % o más por debajo del habitual: no aprietes mucho
+OFERTA_MINIMA = 0.80        # nunca ofrezcas menos del 80 % (ofertas ridículas se rechazan)
+
 # Reglas de puntuación por palabras: palabra -> puntos
 PALABRAS_PUNTOS = {
     "factura": 0.6, "garantia": 0.6, "con caja": 0.2, "caja original": 0.2,
@@ -638,6 +643,24 @@ def ajuste_bateria(bat):
     return -1.8, f"Batería {bat} % (baja: vale menos)"
 
 
+def precio_oferta(precio, habitual):
+    """Precio recomendado para ofrecer al vendedor, redondeado a 5 € hacia abajo."""
+    if habitual and precio <= habitual * 0.80:
+        factor = OFERTA_SI_YA_BARATO
+    elif habitual and precio > habitual:
+        factor = max(OFERTA_MINIMA, min(OFERTA_NORMAL, habitual * 0.92 / precio))
+    else:
+        factor = OFERTA_NORMAL
+    oferta = int(precio * factor // 5 * 5)
+    return max(oferta, int(precio * OFERTA_MINIMA // 5 * 5))
+
+
+def coste_con_envio(precio, plataforma):
+    if plataforma == "Vinted":
+        return precio * (1 + VINTED_PROTECCION_PCT) + VINTED_PROTECCION_FIJA + VINTED_ENVIO
+    return precio
+
+
 def coste_total(a):
     if a.plataforma == "Vinted":
         if a.precio_total:
@@ -933,6 +956,8 @@ def mensaje(a, b):
         f"💶 <b>{a.precio:.0f} €</b> en {a.plataforma}"
         + (f" (≈{coste:.0f} € con protección y envío)" if a.plataforma == "Vinted" else ""),
         f"📈 Beneficio estimado: ~{a.venta - coste:.0f} € (se vende por unos {a.venta:.0f} €)",
+        f"💬 Ofrécele <b>{precio_oferta(a.precio, a.venta / FACTOR_PRECIO_VENTA):.0f} €</b> → ganarías "
+        f"~{a.venta - coste_con_envio(precio_oferta(a.precio, a.venta / FACTOR_PRECIO_VENTA), a.plataforma):.0f} €",
     ]
     if a.estado:
         lineas.append(f"🏷️ Estado: {e(a.estado)}")
@@ -1156,6 +1181,10 @@ class Web:
                 del self.precios[clave]
         # recalcula precio habitual y rebaja con los datos más recientes
         for x in anuncios:
+            if not x.get("estafa"):
+                senal = senales_estafa(Anuncio(id="", plataforma="", titulo=x["titulo"], precio=0, url=""))
+                if senal[0]:
+                    x["estafa"] = "Posible estafa: " + senal[2][0]
             habitual, _ = self.habitual(x["modelo"], x.get("alm"))
             x["habitual"] = habitual
             x["variacion"] = round((x["precio"] - habitual) / habitual * 100, 1) if habitual else None
@@ -1168,8 +1197,11 @@ class Web:
                 else:
                     coste = x["precio"]
                 x["reventa"], x["ganancia"] = reventa, round(reventa - coste)
+                oferta = precio_oferta(x["precio"], habitual)
+                x["oferta"] = oferta
+                x["ganancia_oferta"] = round(reventa - coste_con_envio(oferta, x["plataforma"]))
             else:
-                x["reventa"] = x["ganancia"] = None
+                x["reventa"] = x["ganancia"] = x["oferta"] = x["ganancia_oferta"] = None
         series = {k: [p for _, p in v[-20:]] for k, v in self.precios.items() if "|" not in k}
         dia = [x for x in anuncios if x["t"] >= ahora_s - 86400 and not x["pieza"]]
         guardar_json(ARCHIVO_WEB, {
