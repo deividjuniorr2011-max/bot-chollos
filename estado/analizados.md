@@ -1,9 +1,12 @@
 # Anuncios analizados por el bot
 
-Los últimos 14, el más reciente arriba. Nota mínima para avisar: 5.5.
+Los últimos 17, el más reciente arriba. Nota mínima para avisar: 5.5.
 
 | Hora | iPhone | Precio | Vendedor | Nota | Daños | Lo que vio la IA | Resultado | Anuncio |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13/12 20:21 | iPhone 15 | 260 € (Vinted) | 4.9★ (246) | 1.0 | graves | Pantalla agrietada y astillada en la esquina inferior derecha; Arañazos visibles en el frontal; Marcas de desgaste en los bordes del marco | Daños en las fotos | [ver](https://www.vinted.es/items/11204764696-iphone-15) |
+| 13/12 20:20 | iPhone 14 128 | 250 € (Vinted) | 5.0★ (12) | 1.7 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204781403-apple-iphone-14-128-gb) |
+| 13/12 20:20 | iPhone 14 128 | 300 € (Vinted) | 4.8★ (18) | 1.1 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204828024-iphone-14-128gb-negro) |
 | 13/12 20:16 | iPhone 16 plus | 330 € (Vinted) | 5.0★ (5) | — |  |  | Precio sospechosamente bajo o modelo sin precio de mercado | [ver](https://www.vinted.es/items/11204738140-iphone-16-plus) |
 | 13/12 20:16 | iPhone 15 256 | 249 € (Vinted) | 0.0★ (0) | — |  |  | Vendedor con pocas valoraciones (0) | [ver](https://www.vinted.es/items/11204690025-iphone-15-256gb-negro-mate-libre-con-caja-original) |
 | 13/12 20:15 | iPhone 15 | 300 € (Vinted) | 3.3★ (6) | — |  |  | Vendedor mal valorado (3.3★) | [ver](https://www.vinted.es/items/11204679356-iphone-15) |
