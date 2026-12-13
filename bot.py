@@ -84,8 +84,8 @@ NOTA_PARA_ANALIZAR_CON_IA = 4.5  # los que pasan esta nota por reglas van a la I
 # por reglas es muy alta. Así no te llegan móviles dañados sin revisar.
 NOTA_MINIMA_SIN_IA = 7.5
 # Cuánto resta cada nivel de daños que la IA vea en las fotos
-PUNTOS_DANOS = {"ninguno": 0.3, "leves": -0.8, "moderados": -2.5, "graves": -10}
-NOTA_MINIMA_AVISO = 6.0          # no te avisa de nada por debajo
+PUNTOS_DANOS = {"ninguno": 0.3, "leves": -0.5, "moderados": -2.5, "graves": -10}
+NOTA_MINIMA_AVISO = 5.5          # no te avisa de nada por debajo
 HORA_RESUMEN_DIARIO = 21         # ranking del día a esta hora (None para desactivar)
 
 # ---- Qué iPhones buscar ----
@@ -194,6 +194,9 @@ ARCHIVO_VISTOS = CARPETA_ESTADO / "vistos.json"
 ARCHIVO_DIA = CARPETA_ESTADO / "hoy.json"
 ARCHIVO_MERCADO = CARPETA_ESTADO / "mercado.json"
 ARCHIVO_IA = CARPETA_ESTADO / "ia.json"
+ARCHIVO_REGISTRO = CARPETA_ESTADO / "analizados.json"
+ARCHIVO_REGISTRO_MD = CARPETA_ESTADO / "analizados.md"   # tabla para leer en GitHub
+MAX_REGISTRO = 200
 BUSQUEDAS = [{"nombre": f"iPhone {g}", "texto": f"iphone {g}", "min": PRECIO_MIN,
               "max": PRECIO_MAX, "bateria": True} for g in GENERACIONES]
 MAX_VISTOS = 15000
@@ -231,6 +234,7 @@ class Anuncio:
     positivos: list = field(default_factory=list)
     negativos: list = field(default_factory=list)
     ia: dict | None = None
+    motivo: str = ""
 
 
 class Bloqueado(Exception):
@@ -948,6 +952,37 @@ def resumen_diario(sesion):
     guardar_json(ARCHIVO_DIA, dia)
 
 
+# ----------------------- Registro de analizados ----------------------
+
+def registrar(a):
+    """Guarda cada anuncio evaluado (avisado o no) para poder revisarlo en GitHub."""
+    registro = leer_json(ARCHIVO_REGISTRO, [])
+    ia = a.ia or {}
+    registro.insert(0, {
+        "hora": ahora().strftime("%d/%m %H:%M"),
+        "modelo": f"iPhone {a.modelo or '?'}" + (f" {a.almacenamiento}" if a.almacenamiento else ""),
+        "precio": round(a.precio), "plataforma": a.plataforma,
+        "vendedor": f"{a.estrellas:.1f}★ ({a.valoraciones})" if a.valoraciones is not None else "",
+        "nota": a.nota if a.motivo and not a.motivo.startswith(("Vendedor", "Descartado", "Precio")) else None,
+        "danos": ia.get("danos", ""),
+        "ia": "; ".join(map(str, (ia.get("desperfectos") or [])[:3])) or str(ia.get("resumen", ""))[:80],
+        "motivo": a.motivo, "url": a.url,
+    })
+    registro = registro[:MAX_REGISTRO]
+    guardar_json(ARCHIVO_REGISTRO, registro)
+    filas = ["# Anuncios analizados por el bot", "",
+             f"Los últimos {len(registro)}, el más reciente arriba. Nota mínima para avisar: {NOTA_MINIMA_AVISO:g}.", "",
+             "| Hora | iPhone | Precio | Vendedor | Nota | Daños | Lo que vio la IA | Resultado | Anuncio |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for r in registro:
+        celda = lambda x: str(x).replace("|", "/").replace("\n", " ")
+        nota = f"{r['nota']:.1f}" if isinstance(r.get("nota"), (int, float)) else "—"
+        filas.append(f"| {r['hora']} | {celda(r['modelo'])} | {r['precio']} € ({r['plataforma']}) | "
+                     f"{celda(r['vendedor'])} | {nota} | {celda(r['danos'])} | {celda(r['ia'])} | "
+                     f"{celda(r['motivo'])} | [ver]({r['url']}) |")
+    ARCHIVO_REGISTRO_MD.write_text("\n".join(filas) + "\n", encoding="utf-8")
+
+
 # ---------------------------- Bucle principal ------------------------
 
 def evaluar(sesion, a, b):
@@ -956,12 +991,16 @@ def evaluar(sesion, a, b):
         completar_vinted(sesion, a)
         time.sleep(random.uniform(1.5, 3))
         if descartado_por_texto(a):
+            a.motivo = "Descartado por la descripción (roto, piezas...)"
             return None
         if a.valoraciones is not None and a.valoraciones < MIN_VALORACIONES:
-            return None  # vendedor con pocas valoraciones
+            a.motivo = f"Vendedor con pocas valoraciones ({a.valoraciones})"
+            return None
         if a.estrellas is not None and a.valoraciones and a.estrellas < MIN_ESTRELLAS:
-            return None  # vendedor mal valorado
+            a.motivo = f"Vendedor mal valorado ({a.estrellas:.1f}★)"
+            return None
     if puntuar_reglas(a, b) is None:
+        a.motivo = "Precio sospechosamente bajo o modelo sin precio de mercado"
         return None
     if a.nota_reglas >= NOTA_PARA_ANALIZAR_CON_IA and IA.disponible():
         datos = analizar_con_ia(sesion, a, b)
@@ -970,6 +1009,16 @@ def evaluar(sesion, a, b):
     if a.ia is None and a.nota_reglas < NOTA_MINIMA_SIN_IA:
         # sin revisar las fotos no nos fiamos: no llega a aviso
         a.nota = min(a.nota, NOTA_MINIMA_AVISO - 0.1)
+        a.motivo = "La IA no pudo mirar las fotos" if a.nota_reglas >= NOTA_PARA_ANALIZAR_CON_IA \
+            else "Poco margen o mala descripción (nota baja por reglas)"
+    elif a.nota >= NOTA_MINIMA_AVISO:
+        a.motivo = "✅ AVISADO"
+    elif a.ia and plegar(str(a.ia.get("danos") or "")) in ("moderados", "graves"):
+        a.motivo = "Daños en las fotos"
+    elif a.ia and a.ia.get("modelo_coincide") is False:
+        a.motivo = "Las fotos no son del modelo anunciado"
+    else:
+        a.motivo = "Nota final por debajo del mínimo"
     return a.nota
 
 
@@ -1012,11 +1061,17 @@ def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda
                     nota = evaluar(sesion, a, b)
                 except Bloqueado as e:
                     log(f"{e}: salto {nombre} en esta ronda.")
+                    vistos_set.discard(a.id)  # se volverá a mirar en la próxima ronda
                     bloqueadas.add(nombre)
                     break
                 except Exception as e:
                     log(f"Error evaluando {a.url}: {e}")
                     continue
+                if avisar:
+                    try:
+                        registrar(a)
+                    except Exception as e:
+                        log(f"No se pudo guardar el registro: {e}")
                 if nota is None:
                     continue
                 resultados.append((a, b))
