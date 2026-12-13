@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar iPhone · en directo</title>
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    --bg: #0c1411; --panel: #111c18; --line: #1f2d28; --text: #e7efe9; --muted: #8aa197;
+    --green: #3ddc84; --green-soft: rgba(61,220,132,.12); --red: #ff6b6b; --red-soft: rgba(255,107,107,.12);
+    --amber: #ffb347; --chip: #17241f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { max-width: 1180px; margin: 0 auto; padding: 22px 16px 8px; display: flex;
+           flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
+  h1 span { color: var(--green); }
+  .live { display: inline-flex; align-items: center; gap: 6px; color: var(--green); font-size: 12px;
+          font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+  .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+                  box-shadow: 0 0 0 0 rgba(61,220,132,.6); animation: pulse 2s infinite; }
+  .live.stale { color: var(--amber); } .live.stale::before { background: var(--amber); animation: none; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(61,220,132,0); } 100% { box-shadow: 0 0 0 0 rgba(61,220,132,0); } }
+  .stats { color: var(--muted); font-size: 13px; }
+  .stats b { color: var(--text); }
+  main { max-width: 1180px; margin: 0 auto; padding: 8px 16px 40px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px;
+             border-bottom: 1px solid var(--line); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--line); background: var(--chip); color: var(--text); border-radius: 999px;
+          padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .chip.on { background: var(--green); color: #06150e; border-color: var(--green); font-weight: 600; }
+  .spacer { flex: 1; }
+  input[type=search], select { background: var(--chip); color: var(--text); border: 1px solid var(--line);
+          border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; }
+  input[type=search] { min-width: 170px; }
+  label.tog { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+       color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th.num, td.num { text-align: right; }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:hover td { background: rgba(255,255,255,.02); }
+  .item { display: flex; gap: 10px; align-items: center; min-width: 220px; }
+  .thumb { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; background: #0a0f0d; flex: none; }
+  .name { font-weight: 600; }
+  .sub { color: var(--muted); font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
+         margin-left: 6px; vertical-align: 1px; }
+  .tag.v { background: #09b1ba; color: #fff; } .tag.w { background: #13c1ac; color: #fff; }
+  .tag.p { background: var(--red-soft); color: var(--red); } .tag.s { background: rgba(255,179,71,.15); color: var(--amber); }
+  .price { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .muted { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .var { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .var.down { color: var(--green); } .var.up { color: var(--red); }
+  .nota { display: inline-block; min-width: 36px; text-align: center; font-weight: 700; border-radius: 6px;
+          padding: 2px 6px; font-variant-numeric: tabular-nums; }
+  .nota.hi { background: var(--green); color: #06150e; } .nota.mid { background: var(--chip); color: var(--text); }
+  .nota.lo { background: var(--red-soft); color: var(--red); }
+  a.btn { color: var(--green); text-decoration: none; font-weight: 600; white-space: nowrap; }
+  a.btn:hover { text-decoration: underline; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 12px; }
+  svg.spark { display: block; }
+  @media (max-width: 760px) {
+    thead { display: none; }
+    table, tbody, tr, td { display: block; width: 100%; }
+    tr { border-bottom: 1px solid var(--line); padding: 10px 12px; display: grid;
+         grid-template-columns: 1fr auto; gap: 4px 10px; }
+    td { border: 0; padding: 0; }
+    td.c-item { grid-column: 1 / -1; }
+    td.c-when, td.c-spark, td.c-seller { display: none; }
+    td.c-price::before { content: "Precio "; color: var(--muted); font-weight: 400; }
+    td.c-hab::before { content: "Habitual "; }
+    td.num { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="live" id="live">En directo</div>
+    <h1>Radar <span>iPhone</span></h1>
+  </div>
+  <div class="stats" id="stats">Cargando…</div>
+</header>
+<main>
+  <div class="card">
+    <div class="toolbar">
+      <div class="chips" id="chips"></div>
+      <div class="spacer"></div>
+      <label class="tog"><input type="checkbox" id="soloRebajas"> Solo rebajados ≥15 %</label>
+      <label class="tog"><input type="checkbox" id="verPiezas"> Ver piezas y rotos</label>
+      <input type="search" id="buscar" placeholder="Buscar (ej. 256, azul)…">
+      <select id="orden">
+        <option value="t">Más recientes</option>
+        <option value="var">Mayor rebaja</option>
+        <option value="nota">Mejor nota del bot</option>
+        <option value="precio">Precio más bajo</option>
+      </select>
+    </div>
+    <table>
+      <thead><tr>
+        <th>Artículo</th><th>Detectado</th><th>Últimos precios</th>
+        <th class="num">Precio</th><th class="num">Habitual</th><th class="num">Variación</th>
+        <th class="num">Nota bot</th><th>Vendedor</th><th></th>
+      </tr></thead>
+      <tbody id="filas"><tr><td colspan="9" class="empty">Cargando anuncios…</td></tr></tbody>
+    </table>
+  </div>
+  <p class="foot" id="foot"></p>
+</main>
+<script>
+(function () {
+  // De dónde leer los datos: la rama "datos" del mismo repositorio de GitHub.
+  // Se puede cambiar con ?datos=URL en la dirección de la página.
+  var params = new URLSearchParams(location.search);
+  var owner = location.hostname.split(".")[0];
+  var repo = location.pathname.split("/").filter(Boolean)[0] || "bot-chollos";
+  var URLS = params.get("datos") ? [params.get("datos")] : [
+    "https://raw.githubusercontent.com/" + owner + "/" + repo + "/datos/estado/web.json",
+    "https://raw.githubusercontent.com/" + owner + "/" + repo + "/main/estado/web.json"
+  ];
+
+  var datos = null, filtroGen = "Todos";
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function euros(n) { return n == null ? "—" : Math.round(n).toLocaleString("es-ES") + " €"; }
+  function hace(t) {
+    var m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    if (m < 1) return "ahora";
+    if (m < 60) return "hace " + m + " min";
+    var h = Math.floor(m / 60);
+    return "hace " + h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+  }
+  function gen(modelo) { return String(modelo || "").split(" ")[0].replace(/e$/, ""); }
+  function nombre(x) {
+    var m = String(x.modelo || "").replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+    return "iPhone " + m + (x.alm ? " · " + (x.alm === "1tb" ? "1 TB" : x.alm + " GB") : "");
+  }
+  function spark(serie) {
+    if (!serie || serie.length < 2) return "";
+    var w = 70, h = 22, min = Math.min.apply(null, serie), max = Math.max.apply(null, serie);
+    var r = max - min || 1;
+    var pts = serie.map(function (v, i) {
+      return (i * w / (serie.length - 1)).toFixed(1) + "," + (h - 2 - (v - min) / r * (h - 4)).toFixed(1);
+    }).join(" ");
+    var color = serie[serie.length - 1] <= serie[0] ? "#3ddc84" : "#ff6b6b";
+    return '<svg class="spark" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + " " + h +
+      '"><polyline fill="none" stroke="' + color + '" stroke-width="1.6" points="' + pts + '"/></svg>';
+  }
+
+  function pintarChips() {
+    var gens = ["Todos"];
+    (datos.anuncios || []).forEach(function (x) { var g = gen(x.modelo); if (gens.indexOf(g) < 0) gens.push(g); });
+    gens = ["Todos"].concat(gens.slice(1).sort(function (a, b) { return a - b; }));
+    $("chips").innerHTML = gens.map(function (g) {
+      return '<button class="chip' + (g === filtroGen ? " on" : "") + '" data-g="' + esc(g) + '">' +
+        (g === "Todos" ? "Todos" : "iPhone " + esc(g)) + "</button>";
+    }).join("");
+  }
+
+  function pintar() {
+    if (!datos) return;
+    var q = $("buscar").value.trim().toLowerCase();
+    var soloRebajas = $("soloRebajas").checked, verPiezas = $("verPiezas").checked, orden = $("orden").value;
+    var lista = (datos.anuncios || []).filter(function (x) {
+      if (filtroGen !== "Todos" && gen(x.modelo) !== filtroGen) return false;
+      if (!verPiezas && x.pieza) return false;
+      if (soloRebajas && !(x.variacion != null && x.variacion <= -15)) return false;
+      if (q && (x.titulo + " " + nombre(x)).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    lista.sort(function (a, b) {
+      if (orden === "var") return (a.variacion == null ? 999 : a.variacion) - (b.variacion == null ? 999 : b.variacion);
+      if (orden === "nota") return (b.nota || 0) - (a.nota || 0);
+      if (orden === "precio") return a.precio - b.precio;
+      return b.t - a.t;
+    });
+    if (!lista.length) {
+      $("filas").innerHTML = '<tr><td colspan="9" class="empty">No hay anuncios con estos filtros.</td></tr>';
+      return;
+    }
+    $("filas").innerHTML = lista.slice(0, 400).map(function (x) {
+      var v = x.variacion, varHtml = v == null ? '<span class="muted">—</span>' :
+        '<span class="var ' + (v <= 0 ? "down" : "up") + '">' + (v <= 0 ? "▼ " : "▲ ") + Math.abs(v).toLocaleString("es-ES") + " %</span>";
+      var notaHtml = x.nota == null ? '<span class="muted" title="' + esc(x.motivo || "No entra en tus filtros de compra") + '">—</span>' :
+        '<span class="nota ' + (x.nota >= 5.5 ? "hi" : x.nota >= 4 ? "mid" : "lo") + '" title="' + esc(x.motivo) + '">' +
+        x.nota.toFixed(1) + "</span>";
+      var tags = '<span class="tag ' + (x.plataforma === "Wallapop" ? "w" : "v") + '">' + (x.plataforma === "Wallapop" ? "W" : "V") + "</span>" +
+        (x.pieza ? '<span class="tag p">pieza / roto</span>' : "") +
+        (x.sospechoso ? '<span class="tag s" title="Muy por debajo del precio habitual: revisa bien, puede ser estafa">sospechoso</span>' : "");
+      var serie = (datos.series || {})[x.modelo];
+      return "<tr>" +
+        '<td class="c-item"><div class="item">' +
+          (x.foto ? '<img class="thumb" loading="lazy" referrerpolicy="no-referrer" src="' + esc(x.foto) + '" alt="">' : '<div class="thumb"></div>') +
+          '<div><div class="name">' + esc(nombre(x)) + tags + '</div><div class="sub" title="' + esc(x.titulo) + '">' +
+          esc(x.titulo) + (x.estado ? " · " + esc(x.estado) : "") + "</div></div></div></td>" +
+        '<td class="c-when muted">' + hace(x.t) + "</td>" +
+        '<td class="c-spark">' + spark(serie) + "</td>" +
+        '<td class="num c-price"><span class="price">' + euros(x.precio) + "</span></td>" +
+        '<td class="num c-hab muted">' + euros(x.habitual) + "</td>" +
+        '<td class="num c-var">' + varHtml + "</td>" +
+        '<td class="num c-nota">' + notaHtml + "</td>" +
+        '<td class="c-seller muted">' + esc(x.vendedor || "") + "</td>" +
+        '<td class="c-link"><a class="btn" href="' + esc(x.url) + '" target="_blank" rel="noopener">Ver →</a></td>' +
+        "</tr>";
+    }).join("");
+  }
+
+  function pintarCabecera() {
+    var r = datos.resumen || {};
+    var act = datos.actualizado ? new Date(datos.actualizado) : null;
+    var min = act ? Math.round((Date.now() - act.getTime()) / 60000) : null;
+    $("stats").innerHTML = "<b>" + (r.ultimas_24h || 0) + "</b> iPhone en 24 h · <b>" + (r.rebajados_15 || 0) +
+      "</b> a más de un 15 % por debajo · actualizado " + (min == null ? "—" : min < 1 ? "ahora" : "hace " + min + " min");
+    $("live").className = "live" + (min != null && min > 20 ? " stale" : "");
+    $("live").textContent = min != null && min > 20 ? "Sin datos nuevos" : "En directo";
+    $("foot").textContent = "Datos de Vinted leídos por tu bot cada ~5 minutos. Precio habitual = mediana de los últimos 7 días " +
+      "para ese modelo (sin precios absurdos). Pasa el ratón por la nota para ver el motivo. Revisa siempre el anuncio antes de comprar.";
+  }
+
+  function cargar(i) {
+    i = i || 0;
+    if (i >= URLS.length) { $("stats").textContent = "No se han podido cargar los datos todavía."; return; }
+    fetch(URLS[i] + "?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) { datos = d; pintarChips(); pintarCabecera(); pintar(); })
+      .catch(function () { cargar(i + 1); });
+  }
+
+  $("chips").addEventListener("click", function (e) {
+    var b = e.target.closest(".chip"); if (!b) return;
+    filtroGen = b.getAttribute("data-g"); pintarChips(); pintar();
+  });
+  ["buscar", "soloRebajas", "verPiezas", "orden"].forEach(function (id) {
+    $(id).addEventListener(id === "buscar" ? "input" : "change", pintar);
+  });
+  cargar();
+  setInterval(cargar, 60000);                       // recarga los datos cada minuto
+  setInterval(function () { if (datos) { pintarCabecera(); pintar(); } }, 30000);
+})();
+</script>
+</body>
+</html>
