@@ -95,6 +95,15 @@ PRECIO_MAX = 450    # precio anunciado máximo
 # Modelos que no quieres aunque salgan baratos, por ejemplo ["14 plus"]
 MODELOS_EXCLUIDOS = []
 
+# ---- Web en directo (tabla con TODOS los iPhone publicados) ----
+WEB_ACTIVA = True
+GENERACIONES_WEB = ["11", "12", "13", "14", "15", "16", "17"]   # qué iPhone salen en la web
+WEB_PRECIO_MIN = 60
+WEB_PRECIO_MAX = 1500
+WEB_HORAS = 24              # cuántas horas de anuncios enseña la web
+WEB_MAX_ANUNCIOS = 600
+DIAS_PRECIO_HABITUAL = 7    # el precio habitual es la mediana de los últimos 7 días
+
 # Precio realista de reventa = mediana de lo que se pide en Wallapop x este factor
 # (los vendedores piden más de lo que acaban cobrando)
 FACTOR_PRECIO_VENTA = 0.93
@@ -197,8 +206,13 @@ ARCHIVO_IA = CARPETA_ESTADO / "ia.json"
 ARCHIVO_REGISTRO = CARPETA_ESTADO / "analizados.json"
 ARCHIVO_REGISTRO_MD = CARPETA_ESTADO / "analizados.md"   # tabla para leer en GitHub
 MAX_REGISTRO = 200
-BUSQUEDAS = [{"nombre": f"iPhone {g}", "texto": f"iphone {g}", "min": PRECIO_MIN,
-              "max": PRECIO_MAX, "bateria": True} for g in GENERACIONES]
+_GENS = sorted(set(GENERACIONES) | (set(GENERACIONES_WEB) if WEB_ACTIVA else set()), key=int)
+BUSQUEDAS = [{"nombre": f"iPhone {g}", "texto": f"iphone {g}",
+              "min": min(PRECIO_MIN, WEB_PRECIO_MIN) if WEB_ACTIVA else PRECIO_MIN,
+              "max": max(PRECIO_MAX, WEB_PRECIO_MAX) if WEB_ACTIVA else PRECIO_MAX,
+              "bateria": True} for g in _GENS]
+ARCHIVO_WEB = CARPETA_ESTADO / "web.json"
+ARCHIVO_PRECIOS = CARPETA_ESTADO / "precios.json"
 MAX_VISTOS = 15000
 VINTED_BASE = "https://www.vinted.es"
 WALLAPOP_API = "https://api.wallapop.com/api/v3/search"
@@ -290,7 +304,7 @@ def a_numero(valor):
 
 # ------------------------- Modelo y distancia ------------------------
 
-RE_MODELO = re.compile(r'iphone\s*(1[4-9])\s*(e\b|air\b)?\s*(pro\s*max|pro|plus|max|air)?')
+RE_MODELO = re.compile(r'iphone\s*(1[1-9])\s*(e\b|air\b)?\s*(pro\s*max|pro|plus|max|air)?')
 RE_ALMACENAMIENTO = re.compile(r'\b(64|128|256|512)\s*(?:gb|g|gigas?)?\b|\b(1)\s*tb\b')
 
 
@@ -461,18 +475,34 @@ def completar_vinted(sesion, a):
 
 def encaja(a, b):
     """Filtro rápido: precio, que sea un iPhone 14 o más nuevo, y palabras prohibidas."""
-    if not (b["min"] <= a.precio <= b["max"]):
+    if not (PRECIO_MIN <= a.precio <= PRECIO_MAX):
         return False
     a.modelo = detectar_modelo(a.titulo)
     if not a.modelo or a.modelo.split()[0].rstrip("e") not in GENERACIONES:
         return False
     if a.modelo in [plegar(m) for m in MODELOS_EXCLUIDOS]:
         return False
-    titulo_norm = normalizar(a.titulo).strip()
-    if any(titulo_norm.startswith(p) for p in EMPIEZA_POR_PIEZA):
+    if es_pieza(a.titulo):
         return False
     a.almacenamiento = detectar_almacenamiento(a.titulo + " " + a.descripcion)
     return not descartado_por_texto(a)
+
+
+# Accesorios: no son iPhone, no salen en la web
+ACCESORIOS = ["coque", "funda", "fundas", "case", "carcasa", "carcasas", "protector", "cristal",
+              "cable", "cargador", "magsafe", "skin", "soporte", "correa", "pegatina", "vinilo",
+              "cover", "housse", "etui", "custodia", "capa", "rhinoshield", "otterbox", "spigen",
+              "airpods", "pop socket", "popsocket", "lote fundas", "templado"]
+
+
+def es_accesorio(titulo):
+    t = normalizar(titulo)
+    return any(contiene_palabra(t, p) for p in ACCESORIOS)
+
+
+def es_pieza(titulo):
+    t = normalizar(titulo).strip()
+    return any(t.startswith(p) for p in EMPIEZA_POR_PIEZA)
 
 
 def descartado_por_texto(a):
@@ -983,6 +1013,98 @@ def registrar(a):
     ARCHIVO_REGISTRO_MD.write_text("\n".join(filas) + "\n", encoding="utf-8")
 
 
+# --------------------------- Web en directo --------------------------
+
+class Web:
+    """Guarda todos los iPhone vistos para la tabla en directo (web.json) y el precio habitual."""
+
+    def __init__(self):
+        datos = leer_json(ARCHIVO_WEB, {})
+        self.items = {x["id"]: x for x in datos.get("anuncios", [])}
+        self.precios = leer_json(ARCHIVO_PRECIOS, {})  # "15 pro|128" -> [[segundos, precio], ...]
+
+    def habitual(self, modelo, alm):
+        """Mediana de Vinted (7 días) sin los precios absurdos de estafas y rotos."""
+        from statistics import median
+        mercado = MERCADO.mediana(modelo, alm) if MERCADO else MERCADO_INICIAL.get(modelo)
+        for clave in ([f"{modelo}|{alm}"] if alm else []) + [modelo]:
+            valores = [p for _, p in self.precios.get(clave, [])]
+            if mercado:  # fuera lo que cueste menos de la mitad del precio de mercado
+                valores = [p for p in valores if p >= mercado * 0.5]
+            if len(valores) >= 5:
+                valores.sort()
+                corte = len(valores) // 10  # quita el 10 % más barato y el 10 % más caro
+                valores = valores[corte:len(valores) - corte] or valores
+                return round(median(valores)), clave
+        return (round(mercado), "mercado") if mercado else (None, None)
+
+    def anadir(self, a):
+        modelo = a.modelo or detectar_modelo(a.titulo)
+        if not modelo or modelo.split()[0].rstrip("e") not in GENERACIONES_WEB:
+            return
+        if not (WEB_PRECIO_MIN <= a.precio <= WEB_PRECIO_MAX) or es_accesorio(a.titulo):
+            return
+        alm = a.almacenamiento or detectar_almacenamiento(a.titulo)
+        pieza = es_pieza(a.titulo) or descartado_por_texto(a)
+        habitual, _ = self.habitual(modelo, alm)
+        if not pieza:  # las piezas y los rotos no cuentan para el precio habitual
+            ahora_s = int(time.time())
+            for clave in ([f"{modelo}|{alm}"] if alm else []) + [modelo]:
+                self.precios.setdefault(clave, []).append([ahora_s, a.precio])
+        variacion = round((a.precio - habitual) / habitual * 100, 1) if habitual else None
+        self.items[a.id] = {
+            "id": a.id, "t": int(time.time()), "plataforma": a.plataforma,
+            "modelo": modelo, "alm": alm, "titulo": a.titulo[:90], "precio": a.precio,
+            "total": a.precio_total, "habitual": habitual, "variacion": variacion,
+            "estado": a.estado, "foto": a.fotos[0] if a.fotos else None, "url": a.url,
+            "pieza": pieza, "sospechoso": bool(variacion is not None and variacion <= -45 and not pieza),
+            "nota": None, "motivo": "", "vendedor": "",
+        }
+
+    def actualizar(self, a):
+        x = self.items.get(a.id)
+        if not x:
+            return
+        if a.nota and a.motivo and not a.motivo.startswith(("Vendedor", "Descartado", "Precio")):
+            x["nota"] = a.nota
+        x["motivo"] = a.motivo
+        if a.valoraciones is not None:
+            x["vendedor"] = f"{a.estrellas:.1f}★ ({a.valoraciones})"
+        if a.ia and a.ia.get("danos"):
+            x["danos"] = a.ia.get("danos")
+
+    def guardar(self):
+        ahora_s = time.time()
+        corte = ahora_s - WEB_HORAS * 3600
+        anuncios = sorted((x for x in self.items.values() if x["t"] >= corte),
+                          key=lambda x: x["t"], reverse=True)[:WEB_MAX_ANUNCIOS]
+        corte_precios = ahora_s - DIAS_PRECIO_HABITUAL * 86400
+        for clave in list(self.precios):
+            v = [e for e in self.precios[clave] if e[0] >= corte_precios][-400:]
+            if v:
+                self.precios[clave] = v
+            else:
+                del self.precios[clave]
+        # recalcula precio habitual y rebaja con los datos más recientes
+        for x in anuncios:
+            habitual, _ = self.habitual(x["modelo"], x.get("alm"))
+            x["habitual"] = habitual
+            x["variacion"] = round((x["precio"] - habitual) / habitual * 100, 1) if habitual else None
+            x["sospechoso"] = bool(x["variacion"] is not None and x["variacion"] <= -45 and not x["pieza"])
+        series = {k: [p for _, p in v[-20:]] for k, v in self.precios.items() if "|" not in k}
+        dia = [x for x in anuncios if x["t"] >= ahora_s - 86400 and not x["pieza"]]
+        guardar_json(ARCHIVO_WEB, {
+            "actualizado": ahora().isoformat(timespec="seconds"),
+            "resumen": {"ultimas_24h": len(dia),
+                        "rebajados_15": sum(1 for x in dia if (x["variacion"] or 0) <= -15),
+                        "minutos_entre_rondas": 5},
+            "series": series, "anuncios": anuncios})
+        guardar_json(ARCHIVO_PRECIOS, self.precios)
+
+
+WEB = None  # se crea en main() si WEB_ACTIVA
+
+
 # ---------------------------- Bucle principal ------------------------
 
 def evaluar(sesion, a, b):
@@ -1054,6 +1176,11 @@ def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda
                 if a.id in vistos_set:
                     continue
                 vistos_set.add(a.id)
+                if WEB is not None:
+                    try:
+                        WEB.anadir(a)
+                    except Exception as e:
+                        log(f"Web: no se pudo añadir {a.url}: {e}")
                 if not evaluar_nuevos or not encaja(a, b):
                     continue
                 evaluados_aqui += 1
@@ -1072,6 +1199,8 @@ def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda
                         registrar(a)
                     except Exception as e:
                         log(f"No se pudo guardar el registro: {e}")
+                if WEB is not None:
+                    WEB.actualizar(a)
                 if nota is None:
                     continue
                 resultados.append((a, b))
@@ -1122,6 +1251,8 @@ def una_ronda(sesion):
     finally:
         guardar_json(ARCHIVO_IA, {"fecha": ahora().date().isoformat(), "usados": IA.usados,
                                   "pausa_hasta": IA.pausa_hasta})
+        if WEB is not None:
+            WEB.guardar()
 
 
 def main():
@@ -1140,8 +1271,10 @@ def main():
         except Exception as e:
             log(f"No se pudo abrir Vinted: {e}")
 
-    global MERCADO
+    global MERCADO, WEB
     MERCADO = Mercado()
+    if WEB_ACTIVA:
+        WEB = Web()
     if USAR_WALLAPOP and MERCADO.caducado():
         log("Estudiando precios de mercado en Wallapop (1-2 min)...")
         MERCADO.actualizar(sesion)
@@ -1185,6 +1318,8 @@ def main():
             orden = orden[-MAX_VISTOS:]
             vistos_set = set(orden)
             guardar_json(ARCHIVO_VISTOS, orden)
+            if WEB is not None:
+                WEB.guardar()
             avisos = sum(1 for a, _ in res if a.nota >= NOTA_MINIMA_AVISO)
             log(f"Ronda hecha: {len(res)} nuevos evaluados, {avisos} avisos. IA hoy: {IA.usados}.")
             resumen_diario(sesion)
