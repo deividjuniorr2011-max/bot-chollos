@@ -1,8 +1,11 @@
 # Anuncios analizados por el bot
 
-Los últimos 2, el más reciente arriba. Nota mínima para avisar: 5.5.
+Los últimos 5, el más reciente arriba. Nota mínima para avisar: 5.5.
 
 | Hora | iPhone | Precio | Vendedor | Nota | Daños | Lo que vio la IA | Resultado | Anuncio |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13/12 20:01 | iPhone 16 | 290 € (Vinted) | 4.1★ (28) | — |  |  | Vendedor mal valorado (4.1★) | [ver](https://www.vinted.es/items/11204495233-iphone-16) |
+| 13/12 20:01 | iPhone 14 pro | 190 € (Vinted) | 4.4★ (55) | — |  |  | Vendedor mal valorado (4.4★) | [ver](https://www.vinted.es/items/11193329460-iphone-14-pro-with-broken-screen) |
+| 13/12 20:01 | iPhone 14 pro 256 | 380 € (Vinted) | 4.8★ (59) | 1.0 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204428590-iphone-14-pro-256-gb-oro) |
 | 13/12 19:55 | iPhone 14 pro | 320 € (Vinted) | 4.2★ (70) | — |  |  | Vendedor mal valorado (4.2★) | [ver](https://www.vinted.es/items/11204361010-iphone-14-pro-100-dorigine) |
 | 13/12 19:55 | iPhone 14 pro max 128 | 370 € (Vinted) | 3.2★ (9) | — |  |  | Vendedor mal valorado (3.2★) | [ver](https://www.vinted.es/items/11204417430-iphone-14-pro-max-128giga) |
