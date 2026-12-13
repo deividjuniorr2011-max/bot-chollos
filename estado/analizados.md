@@ -1,9 +1,13 @@
 # Anuncios analizados por el bot
 
-Los últimos 17, el más reciente arriba. Nota mínima para avisar: 5.5.
+Los últimos 21, el más reciente arriba. Nota mínima para avisar: 5.5.
 
 | Hora | iPhone | Precio | Vendedor | Nota | Daños | Lo que vio la IA | Resultado | Anuncio |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13/12 20:25 | iPhone 16 | 450 € (Vinted) | 5.0★ (13) | 2.5 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204885563-iphone-16) |
+| 13/12 20:25 | iPhone 15 pro 128 | 439 € (Vinted) | 5.0★ (3) | — |  |  | Vendedor con pocas valoraciones (3) | [ver](https://www.vinted.es/items/11204851322-apple-iphone-15-pro-128gb-80-batterij) |
+| 13/12 20:25 | iPhone 14 | 120 € (Vinted) | 5.0★ (1) | — |  |  | Vendedor con pocas valoraciones (1) | [ver](https://www.vinted.es/items/11204841916-iphone-14) |
+| 13/12 20:25 | iPhone 14 plus | 400 € (Vinted) | 4.8★ (42) | 1.4 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204873406-iphone-14-plus) |
 | 13/12 20:21 | iPhone 15 | 260 € (Vinted) | 4.9★ (246) | 1.0 | graves | Pantalla agrietada y astillada en la esquina inferior derecha; Arañazos visibles en el frontal; Marcas de desgaste en los bordes del marco | Daños en las fotos | [ver](https://www.vinted.es/items/11204764696-iphone-15) |
 | 13/12 20:20 | iPhone 14 128 | 250 € (Vinted) | 5.0★ (12) | 1.7 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204781403-apple-iphone-14-128-gb) |
 | 13/12 20:20 | iPhone 14 128 | 300 € (Vinted) | 4.8★ (18) | 1.1 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204828024-iphone-14-128gb-negro) |
