@@ -1,9 +1,13 @@
 # Anuncios analizados por el bot
 
-Los últimos 10, el más reciente arriba. Nota mínima para avisar: 5.5.
+Los últimos 14, el más reciente arriba. Nota mínima para avisar: 5.5.
 
 | Hora | iPhone | Precio | Vendedor | Nota | Daños | Lo que vio la IA | Resultado | Anuncio |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13/12 20:16 | iPhone 16 plus | 330 € (Vinted) | 5.0★ (5) | — |  |  | Precio sospechosamente bajo o modelo sin precio de mercado | [ver](https://www.vinted.es/items/11204738140-iphone-16-plus) |
+| 13/12 20:16 | iPhone 15 256 | 249 € (Vinted) | 0.0★ (0) | — |  |  | Vendedor con pocas valoraciones (0) | [ver](https://www.vinted.es/items/11204690025-iphone-15-256gb-negro-mate-libre-con-caja-original) |
+| 13/12 20:15 | iPhone 15 | 300 € (Vinted) | 3.3★ (6) | — |  |  | Vendedor mal valorado (3.3★) | [ver](https://www.vinted.es/items/11204679356-iphone-15) |
+| 13/12 20:15 | iPhone 14 pro | 400 € (Vinted) | 4.9★ (50) | 2.1 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204735420-iphone-14-pro) |
 | 13/12 20:10 | iPhone 15 pro | 400 € (Vinted) | 4.9★ (50) | 4.2 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204614047-iphone-15-pro) |
 | 13/12 20:10 | iPhone 15 | 430 € (Vinted) | 4.9★ (258) | 1.4 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204650253-iphone-15-noir) |
 | 13/12 20:10 | iPhone 14 plus 128 | 300 € (Vinted) | 3.0★ (20) | — |  |  | Vendedor mal valorado (3.0★) | [ver](https://www.vinted.es/items/11204634637-iphone-14-plus-128) |
