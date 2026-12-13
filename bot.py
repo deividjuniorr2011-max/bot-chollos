@@ -187,13 +187,17 @@ ESTAFA_PUNTOS = {
 RE_TELEFONO = re.compile(r'(?<!\d)(?:\+?34[\s.-]?)?[67]\d{2}[\s.-]?\d{3}[\s.-]?\d{3}(?!\d)')
 RE_EMAIL = re.compile(r'[\w.+-]+@[\w-]+\.[\w.]+')
 
-# Precio de reventa recomendado = precio habitual x este factor (un poco por debajo para vender rápido)
-FACTOR_REVENTA_RAPIDA = 0.97
+# Precio de reventa recomendado: entre un 5 % y un 10 % por debajo del habitual, para vender rápido.
+# La ganancia se calcula con el más bajo (el peor caso).
+FACTOR_REVENTA_MAX = 0.95
+FACTOR_REVENTA_MIN = 0.90
+FACTOR_REVENTA_RAPIDA = FACTOR_REVENTA_MIN
 
-# Oferta al vendedor: cuánto bajar según lo barato que esté ya el anuncio
-OFERTA_NORMAL = 0.88        # precio normal: ofrece un 12 % menos
-OFERTA_SI_YA_BARATO = 0.94  # ya está un 20 % o más por debajo del habitual: no aprietes mucho
-OFERTA_MINIMA = 0.80        # nunca ofrezcas menos del 80 % (ofertas ridículas se rechazan)
+# Oferta al vendedor (regateando fuerte)
+OFERTA_NORMAL = 0.80        # precio normal: ofrece un 20 % menos
+OFERTA_SI_YA_BARATO = 0.90  # ya está un 20 % o más por debajo del habitual: ofrece un 10 % menos
+OFERTA_MINIMA = 0.75        # nunca ofrezcas menos del 75 % (ofertas ridículas se rechazan)
+GANANCIA_MINIMA = 80        # € que quieres ganar como mínimo por móvil (avisos, "máx." y filtro de la web)
 
 # Reglas de puntuación por palabras: palabra -> puntos
 PALABRAS_PUNTOS = {
@@ -648,7 +652,7 @@ def precio_oferta(precio, habitual):
     if habitual and precio <= habitual * 0.80:
         factor = OFERTA_SI_YA_BARATO
     elif habitual and precio > habitual:
-        factor = max(OFERTA_MINIMA, min(OFERTA_NORMAL, habitual * 0.92 / precio))
+        factor = max(OFERTA_MINIMA, min(OFERTA_NORMAL, habitual * 0.85 / precio))
     else:
         factor = OFERTA_NORMAL
     oferta = int(precio * factor // 5 * 5)
@@ -659,6 +663,14 @@ def coste_con_envio(precio, plataforma):
     if plataforma == "Vinted":
         return precio * (1 + VINTED_PROTECCION_PCT) + VINTED_PROTECCION_FIJA + VINTED_ENVIO
     return precio
+
+
+def precio_maximo(reventa, plataforma):
+    """Lo más que puedes pagar (precio del anuncio) para ganar al menos GANANCIA_MINIMA."""
+    disponible = reventa - GANANCIA_MINIMA
+    if plataforma == "Vinted":
+        disponible = (disponible - VINTED_ENVIO - VINTED_PROTECCION_FIJA) / (1 + VINTED_PROTECCION_PCT)
+    return int(disponible // 5 * 5)
 
 
 def coste_total(a):
@@ -957,7 +969,8 @@ def mensaje(a, b):
         + (f" (≈{coste:.0f} € con protección y envío)" if a.plataforma == "Vinted" else ""),
         f"📈 Beneficio estimado: ~{a.venta - coste:.0f} € (se vende por unos {a.venta:.0f} €)",
         f"💬 Ofrécele <b>{precio_oferta(a.precio, a.venta / FACTOR_PRECIO_VENTA):.0f} €</b> → ganarías "
-        f"~{a.venta - coste_con_envio(precio_oferta(a.precio, a.venta / FACTOR_PRECIO_VENTA), a.plataforma):.0f} €",
+        f"~{a.venta - coste_con_envio(precio_oferta(a.precio, a.venta / FACTOR_PRECIO_VENTA), a.plataforma):.0f} €"
+        f" · no pagues más de <b>{precio_maximo(a.venta, a.plataforma)} €</b>",
     ]
     if a.estado:
         lineas.append(f"🏷️ Estado: {e(a.estado)}")
@@ -1191,7 +1204,8 @@ class Web:
             x["sospechoso"] = bool(x["variacion"] is not None and x["variacion"] <= -45 and not x["pieza"])
             if habitual and not x["pieza"] and not x["sospechoso"] and not x.get("estafa"):
                 # precio para revender rápido: un poco por debajo del habitual, redondeado a 5 €
-                reventa = int(round(habitual * FACTOR_REVENTA_RAPIDA / 5) * 5)
+                reventa = int(round(habitual * FACTOR_REVENTA_MIN / 5) * 5)
+                x["reventa_max"] = int(round(habitual * FACTOR_REVENTA_MAX / 5) * 5)
                 if x["plataforma"] == "Vinted":
                     coste = (x.get("total") or x["precio"] * (1 + VINTED_PROTECCION_PCT) + VINTED_PROTECCION_FIJA) + VINTED_ENVIO
                 else:
@@ -1200,13 +1214,15 @@ class Web:
                 oferta = precio_oferta(x["precio"], habitual)
                 x["oferta"] = oferta
                 x["ganancia_oferta"] = round(reventa - coste_con_envio(oferta, x["plataforma"]))
+                x["maximo"] = precio_maximo(reventa, x["plataforma"])
             else:
-                x["reventa"] = x["ganancia"] = x["oferta"] = x["ganancia_oferta"] = None
+                x["reventa"] = x["reventa_max"] = x["ganancia"] = x["oferta"] = None
+                x["ganancia_oferta"] = x["maximo"] = None
         series = {k: [p for _, p in v[-20:]] for k, v in self.precios.items() if "|" not in k}
         dia = [x for x in anuncios if x["t"] >= ahora_s - 86400 and not x["pieza"]]
         guardar_json(ARCHIVO_WEB, {
             "actualizado": ahora().isoformat(timespec="seconds"),
-            "resumen": {"ultimas_24h": len(dia),
+            "resumen": {"ultimas_24h": len(dia), "ganancia_minima": GANANCIA_MINIMA,
                         "rebajados_15": sum(1 for x in dia if (x["variacion"] or 0) <= -15),
                         "minutos_entre_rondas": 5},
             "series": series, "anuncios": anuncios})
@@ -1244,6 +1260,11 @@ def evaluar(sesion, a, b):
         datos = analizar_con_ia(sesion, a, b)
         if datos:
             combinar_con_ia(a, b, datos)
+    ganancia_oferta = a.venta - coste_con_envio(precio_oferta(a.precio, a.venta / FACTOR_PRECIO_VENTA), a.plataforma)
+    if ganancia_oferta < GANANCIA_MINIMA:
+        a.nota = min(a.nota, NOTA_MINIMA_AVISO - 0.1)
+        a.motivo = f"Ganancia ofertando ~{ganancia_oferta:.0f} € (menos de {GANANCIA_MINIMA} €)"
+        return a.nota
     if a.ia is None and a.nota_reglas < NOTA_MINIMA_SIN_IA:
         # sin revisar las fotos no nos fiamos: no llega a aviso
         a.nota = min(a.nota, NOTA_MINIMA_AVISO - 0.1)
