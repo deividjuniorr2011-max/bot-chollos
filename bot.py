@@ -79,13 +79,13 @@ RADIO_LOCAL_KM = 30
 MINUTOS_ENTRE_RONDAS = 4        # no bajes de 3
 ZONA_HORARIA = "Europe/Madrid"
 
-NOTA_PARA_ANALIZAR_CON_IA = 4.5  # los que pasan esta nota por reglas van a la IA a revisar las fotos
+NOTA_PARA_ANALIZAR_CON_IA = 6.0  # los que pasan esta nota por reglas van a la IA a revisar las fotos
 # Si la IA no ha podido mirar las fotos (límite gratuito o error), solo avisa si la nota
 # por reglas es muy alta. Así no te llegan móviles dañados sin revisar.
-NOTA_MINIMA_SIN_IA = 7.5
+NOTA_MINIMA_SIN_IA = 9.0
 # Cuánto resta cada nivel de daños que la IA vea en las fotos
 PUNTOS_DANOS = {"ninguno": 0.3, "leves": -0.5, "moderados": -2.5, "graves": -10}
-NOTA_MINIMA_AVISO = 5.5          # no te avisa de nada por debajo
+NOTA_MINIMA_AVISO = 7.0          # no te avisa de nada por debajo (5 = precio normal de mercado)
 HORA_RESUMEN_DIARIO = 21         # ranking del día a esta hora (None para desactivar)
 
 # ---- Qué iPhones buscar ----
@@ -120,7 +120,7 @@ MERCADO_INICIAL = {
 # ---- Vendedor (Vinted) ----
 # Solo te avisa de vendedores con al menos estas valoraciones y esta nota media (sobre 5)
 MIN_VALORACIONES = 5
-MIN_ESTRELLAS = 4.5
+MIN_ESTRELLAS = 4.0
 PUNTOS_VENDEDOR_TOP = 0.4   # 4,8 estrellas o más y 20 valoraciones o más
 
 # ---- Puntos extra (suman o restan a la nota) ----
@@ -151,10 +151,13 @@ EXCLUIR_SIEMPRE = [
     "1 1", "dummy", "maqueta", "fake", "riparatore", "per tecnico", "para tecnico",
     "despiezar", "reparacion", "modulo", "lcd", "rotto", "rotta", "casse", "cassee",
     "partido", "partida", "estropeado", "estropeada",
+    "chassis", "display", "ecran", "pas acheter", "no comprar", "ne pas", "no funciona bien",
+    "hs", "en panne", "pour pieces", "para piezas", "solo pantalla", "solo carcasa",
 ]
 
 # Si el título EMPIEZA por una de estas palabras, es una pieza o accesorio, no un móvil
-EMPIEZA_POR_PIEZA = ["pantalla", "chasis", "carcasa", "bateria", "camara", "tapa", "funda",
+EMPIEZA_POR_PIEZA = ["pantalla", "chasis", "chassis", "ecran", "vitre", "nappe", "batterie", "display",
+                     "back glass", "carcasa", "bateria", "camara", "tapa", "funda",
                      "cristal", "placa", "modulo", "lcd", "altavoz", "conector", "cable",
                      "cargador", "protector", "lote", "caja"]
 
@@ -163,6 +166,29 @@ EMPIEZA_POR_PIEZA = ["pantalla", "chasis", "carcasa", "bateria", "camara", "tapa
 # entre ese valor y PRECIO_RARO se avisa con penalización.
 PRECIO_SOSPECHOSO = 0.55
 PRECIO_RARO = 0.65
+
+# ---- Señales de estafa en el texto del anuncio ----
+# Si aparece alguna de estas, el anuncio se descarta (piden salir de la app o pagar por fuera)
+ESTAFA_DESCARTA = [
+    "whatsapp", "whats app", "wasap", "watsap", "telegram", "llamame", "escribeme al",
+    "bizum", "transferencia", "paypal amigos", "paypal familia", "pago por fuera", "fuera de la app",
+    "fuera de vinted", "fuera de wallapop", "sin pasar por", "no vinted", "no wallapop", "hors vinted", "pago adelantado", "solo pago por",
+    "western union", "criptomoneda", "bitcoin", "envio por mi cuenta", "mandame tu correo",
+    "1 1", "copia exacta", "aaa", "clonado", "no es original", "imitacion",
+]
+# Estas restan puntos (no siempre son estafa, pero hay que mirar con lupa)
+ESTAFA_PUNTOS = {
+    "regalo no deseado": -0.7, "sin estrenar": -0.3, "precintado": -0.3, "sin caja": -0.3,
+    "sin factura": -0.5, "no tengo factura": -0.7, "me lo regalaron": -0.5, "importado": -0.6,
+    "version americana": -1.0, "bloqueado operador": -1.5, "liberado": 0.0, "no se devuelve": -0.5,
+    "sin devolucion": -0.5, "urgente hoy": -0.4, "primero que pague": -0.6, "reservado para": 0.0,
+    "no hago fotos": -1.0, "no mando fotos": -1.0, "no doy imei": -2.5, "no paso imei": -2.5,
+}
+RE_TELEFONO = re.compile(r'(?<!\d)(?:\+?34[\s.-]?)?[67]\d{2}[\s.-]?\d{3}[\s.-]?\d{3}(?!\d)')
+RE_EMAIL = re.compile(r'[\w.+-]+@[\w-]+\.[\w.]+')
+
+# Precio de reventa recomendado = precio habitual x este factor (un poco por debajo para vender rápido)
+FACTOR_REVENTA_RAPIDA = 0.97
 
 # Reglas de puntuación por palabras: palabra -> puntos
 PALABRAS_PUNTOS = {
@@ -630,6 +656,23 @@ def interpolar(x, puntos):
     return puntos[-1][1]
 
 
+def senales_estafa(a):
+    """Devuelve (descartar, puntos, motivos) según el texto del anuncio."""
+    texto_original = f"{a.titulo} {a.descripcion}"
+    texto = normalizar(texto_original)
+    motivos, puntos = [], 0.0
+    for p in ESTAFA_DESCARTA:
+        if contiene_palabra(texto, p):
+            return True, 0, [f"el anuncio dice «{'1:1' if p == '1 1' else p}»"]
+    if RE_TELEFONO.search(texto_original) or RE_EMAIL.search(texto_original):
+        return True, 0, ["pone teléfono o correo para contactar fuera de la app"]
+    for p, pts in ESTAFA_PUNTOS.items():
+        if pts and contiene_palabra(texto, p):
+            puntos += pts
+            motivos.append(p)
+    return False, puntos, motivos
+
+
 def puntuar_reglas(a, b):
     """Nota de 1 a 10 sin IA: margen de beneficio + batería + palabras + envío/ciudad."""
     mediana = MERCADO.mediana(a.modelo, a.almacenamiento) if MERCADO else MERCADO_INICIAL.get(a.modelo)
@@ -641,9 +684,10 @@ def puntuar_reglas(a, b):
         return None  # demasiado barato para ser verdad
     coste = coste_total(a)
     margen = (a.venta - coste) / coste if coste else 0
-    # El precio por sí solo da como mucho un 7,5: el resto lo ganan batería, estado y fotos
-    nota = interpolar(margen, [(0.0, 1.5), (0.10, 3.5), (0.20, 5.0), (0.30, 6.0),
-                               (0.45, 7.0), (0.60, 7.5)])
+    # Escala: a precio de mercado (~10 % de margen) sale un 5; un buen chollo, 7-8; un chollazo, 9-10.
+    # El precio por sí solo da como mucho un 9: el resto lo ganan batería, estado y fotos.
+    nota = interpolar(margen, [(-0.10, 1.0), (0.0, 3.0), (0.10, 5.0), (0.20, 6.5), (0.30, 7.5),
+                               (0.45, 8.5), (0.60, 9.0)])
     a.positivos, a.negativos = [], []
     texto = normalizar(a.titulo + " " + a.descripcion)
     if proporcion < PRECIO_RARO:
@@ -682,6 +726,10 @@ def puntuar_reglas(a, b):
         if contiene_palabra(texto, palabra):
             nota += puntos
             (a.positivos if puntos > 0 else a.negativos).append(palabra)
+    _, puntos_estafa, motivos_estafa = senales_estafa(a)
+    if motivos_estafa:
+        nota += puntos_estafa
+        a.negativos.append("Ojo: " + ", ".join(motivos_estafa[:3]))
     if b.get("bateria"):
         a.bateria = leer_bateria(a.titulo + " " + a.descripcion)
         extra, motivo = ajuste_bateria(a.bateria)
@@ -743,6 +791,12 @@ Mira con atención las fotos adjuntas:
   en triángulo; 16e y 17 Air = 1 cámara. Si en las fotos se ve un número de cámaras que no
   corresponde al modelo anunciado, el anuncio engaña.
 
+Lee la descripción con ojo de detective. Señales de estafa típicas en España: pedir WhatsApp,
+Bizum, transferencia o pagar fuera de la app; prisa exagerada; "regalo no deseado" o "sin estrenar"
+con un precio muy bajo; no querer dar el IMEI ni más fotos; fotos de catálogo o de otro móvil;
+texto copiado o traducido raro; vendedor que dice estar fuera de España; contradicciones entre
+el texto y las fotos (capacidad, color, estado). Un anuncio normal y detallado es buena señal.
+
 El precio ya lo valora otro sistema con datos actuales: NO opines sobre si el precio es alto o bajo
 y NO pongas alertas por el precio. Tampoco pongas alertas solo porque falte una foto concreta.
 
@@ -754,6 +808,8 @@ Responde SOLO con un JSON con esta forma exacta:
      (leves = marcas pequeñas que casi no se ven; moderados = arañazos o picotazos que se ven
       a simple vista; graves = grietas, cristal roto, golpes fuertes o abolladuras),
   "desperfectos": [frases muy cortas, una por desperfecto, diciendo dónde está],
+  "estafa": "baja", "media" o "alta" (riesgo de que el anuncio sea una estafa),
+  "motivo_estafa": "frase corta con lo que te hace sospechar, o vacío si el riesgo es bajo",
   "alertas": [frases muy cortas sobre estafa o problemas graves; vacío si no hay],
   "resumen": "una frase corta en español"}}"""
 
@@ -827,6 +883,11 @@ def combinar_con_ia(a, b, datos):
         a.nota = 1.0  # las fotos son de otro modelo: no se avisa
         a.negativos.append("Las fotos no son del modelo anunciado")
         return
+    estafa = plegar(str(datos.get("estafa") or "")).strip()
+    if estafa == "alta":
+        a.nota = 1.0
+        a.negativos.append("IA: riesgo alto de estafa" + (f" ({datos.get('motivo_estafa')})" if datos.get("motivo_estafa") else ""))
+        return
     # Parte de la nota por reglas y la sube o baja según lo que la IA ve en las fotos
     nota = a.nota_reglas + (datos["nota_estado"] - 7) * 0.5
     danos = plegar(str(datos.get("danos") or "")).strip()
@@ -844,17 +905,20 @@ def combinar_con_ia(a, b, datos):
             (a.positivos if extra > 0 else a.negativos).append(motivo + " (foto)")
     if datos.get("alertas"):
         nota -= 1.5
+    if estafa == "media":
+        nota -= 2.0
+        a.negativos.append("IA: riesgo medio de estafa" + (f" ({datos.get('motivo_estafa')})" if datos.get("motivo_estafa") else ""))
     a.nota = round(max(1.0, min(10.0, nota)), 1)
 
 
 # ----------------------------- Telegram ------------------------------
 
 def etiqueta(nota):
-    if nota >= 8.5:
+    if nota >= 9.0:
         return "🔥🔥 CHOLLAZO"
-    if nota >= 7.0:
+    if nota >= 8.0:
         return "🔥 CHOLLO"
-    return "👍 Interesante"
+    return "👍 Buena compra"
 
 
 def mensaje(a, b):
@@ -889,6 +953,8 @@ def mensaje(a, b):
             lineas.append("🚨 " + e(", ".join(map(str, al[:3]))))
         if a.ia.get("resumen"):
             lineas.append("🤖 " + e(str(a.ia["resumen"])[:160]))
+        if plegar(str(a.ia.get("estafa") or "")) == "baja":
+            lineas.append("🛡️ Riesgo de estafa: bajo")
     else:
         lineas.append("🤖 Sin análisis de fotos (solo reglas)")
     lineas += ["", f'<a href="{e(a.url)}">Abrir anuncio</a>']
@@ -1058,6 +1124,7 @@ class Web:
             "total": a.precio_total, "habitual": habitual, "variacion": variacion,
             "estado": a.estado, "foto": a.fotos[0] if a.fotos else None, "url": a.url,
             "pieza": pieza, "sospechoso": bool(variacion is not None and variacion <= -45 and not pieza),
+            "estafa": ("Posible estafa: " + senales_estafa(a)[2][0]) if senales_estafa(a)[0] else "",
             "nota": None, "motivo": "", "vendedor": "",
         }
 
@@ -1072,6 +1139,8 @@ class Web:
             x["vendedor"] = f"{a.estrellas:.1f}★ ({a.valoraciones})"
         if a.ia and a.ia.get("danos"):
             x["danos"] = a.ia.get("danos")
+        if (a.motivo or "").startswith("Posible estafa"):
+            x["estafa"] = a.motivo
 
     def guardar(self):
         ahora_s = time.time()
@@ -1091,6 +1160,16 @@ class Web:
             x["habitual"] = habitual
             x["variacion"] = round((x["precio"] - habitual) / habitual * 100, 1) if habitual else None
             x["sospechoso"] = bool(x["variacion"] is not None and x["variacion"] <= -45 and not x["pieza"])
+            if habitual and not x["pieza"] and not x["sospechoso"] and not x.get("estafa"):
+                # precio para revender rápido: un poco por debajo del habitual, redondeado a 5 €
+                reventa = int(round(habitual * FACTOR_REVENTA_RAPIDA / 5) * 5)
+                if x["plataforma"] == "Vinted":
+                    coste = (x.get("total") or x["precio"] * (1 + VINTED_PROTECCION_PCT) + VINTED_PROTECCION_FIJA) + VINTED_ENVIO
+                else:
+                    coste = x["precio"]
+                x["reventa"], x["ganancia"] = reventa, round(reventa - coste)
+            else:
+                x["reventa"] = x["ganancia"] = None
         series = {k: [p for _, p in v[-20:]] for k, v in self.precios.items() if "|" not in k}
         dia = [x for x in anuncios if x["t"] >= ahora_s - 86400 and not x["pieza"]]
         guardar_json(ARCHIVO_WEB, {
@@ -1115,6 +1194,11 @@ def evaluar(sesion, a, b):
         if descartado_por_texto(a):
             a.motivo = "Descartado por la descripción (roto, piezas...)"
             return None
+    descartar, _, motivos = senales_estafa(a)
+    if descartar:
+        a.motivo = "Posible estafa: " + motivos[0]
+        return None
+    if a.plataforma == "Vinted":
         if a.valoraciones is not None and a.valoraciones < MIN_VALORACIONES:
             a.motivo = f"Vendedor con pocas valoraciones ({a.valoraciones})"
             return None
@@ -1139,6 +1223,8 @@ def evaluar(sesion, a, b):
         a.motivo = "Daños en las fotos"
     elif a.ia and a.ia.get("modelo_coincide") is False:
         a.motivo = "Las fotos no son del modelo anunciado"
+    elif a.ia and plegar(str(a.ia.get("estafa") or "")) in ("alta", "media"):
+        a.motivo = f"Posible estafa según la IA: {a.ia.get('motivo_estafa') or 'riesgo ' + str(a.ia.get('estafa'))}"
     else:
         a.motivo = "Nota final por debajo del mínimo"
     return a.nota
