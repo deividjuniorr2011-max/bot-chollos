@@ -79,7 +79,12 @@ RADIO_LOCAL_KM = 30
 MINUTOS_ENTRE_RONDAS = 4        # no bajes de 3
 ZONA_HORARIA = "Europe/Madrid"
 
-NOTA_PARA_ANALIZAR_CON_IA = 5.5  # solo los que pasan esta nota por reglas van a la IA
+NOTA_PARA_ANALIZAR_CON_IA = 4.5  # los que pasan esta nota por reglas van a la IA a revisar las fotos
+# Si la IA no ha podido mirar las fotos (límite gratuito o error), solo avisa si la nota
+# por reglas es muy alta. Así no te llegan móviles dañados sin revisar.
+NOTA_MINIMA_SIN_IA = 7.5
+# Cuánto resta cada nivel de daños que la IA vea en las fotos
+PUNTOS_DANOS = {"ninguno": 0.3, "leves": -0.8, "moderados": -2.5, "graves": -10}
 NOTA_MINIMA_AVISO = 6.0          # no te avisa de nada por debajo
 HORA_RESUMEN_DIARIO = 21         # ranking del día a esta hora (None para desactivar)
 
@@ -102,6 +107,12 @@ MERCADO_INICIAL = {
     "16e": 410, "16": 550, "16 plus": 602, "16 pro": 630, "16 pro max": 749,
     "17": 759, "17 air": 699, "17e": 740, "17 pro": 985, "17 pro max": 1048,
 }
+
+# ---- Vendedor (Vinted) ----
+# Solo te avisa de vendedores con al menos estas valoraciones y esta nota media (sobre 5)
+MIN_VALORACIONES = 5
+MIN_ESTRELLAS = 4.5
+PUNTOS_VENDEDOR_TOP = 0.4   # 4,8 estrellas o más y 20 valoraciones o más
 
 # ---- Puntos extra (suman o restan a la nota) ----
 PUNTOS_WALLAPOP_CON_ENVIO = 0.8
@@ -205,6 +216,8 @@ class Anuncio:
     descripcion: str = ""
     estado: str = ""
     precio_total: float | None = None
+    valoraciones: int | None = None    # número de valoraciones del vendedor
+    estrellas: float | None = None     # nota media del vendedor (0-5)
     modelo: str | None = None          # "14 pro", "15", "16e"...
     almacenamiento: str | None = None  # "128", "256", "1tb"...
     envio: bool | None = None          # Wallapop: el vendedor acepta envíos
@@ -425,6 +438,12 @@ def completar_vinted(sesion, a):
         if isinstance(datos, dict) and datos.get("@type") == "Product":
             a.descripcion = datos.get("description") or a.descripcion
             break
+    m_num = re.search(r'feedback_count\\*":(\d+)', pagina)
+    m_rep = re.search(r'feedback_reputation\\*":([\d.]+)', pagina)
+    if m_num:
+        a.valoraciones = int(m_num.group(1))
+    if m_rep:
+        a.estrellas = round(float(m_rep.group(1)) * 5, 1)
     fotos = []
     for u in RE_VINTED_FOTO_GRANDE.findall(pagina):
         u = html.unescape(u)
@@ -613,6 +632,9 @@ def puntuar_reglas(a, b):
             a.positivos.append("Con garantía")
     elif a.plataforma == "Vinted":
         nota += PUNTOS_VINTED_ADMITE_OFERTAS
+        if (a.estrellas or 0) >= 4.8 and (a.valoraciones or 0) >= 20:
+            nota += PUNTOS_VENDEDOR_TOP
+            a.positivos.append(f"Vendedor top ({a.estrellas:.1f}★, {a.valoraciones})")
     # ¿Se puede regatear?
     if any(contiene_palabra(texto, p) for p in PALABRAS_PRECIO_FIJO):
         nota += PUNTOS_PRECIO_FIJO
@@ -675,19 +697,29 @@ Estado declarado: {estado}
 Descripción: {descripcion}
 
 Mira con atención las fotos adjuntas:
-- desperfectos: arañazos, golpes, grietas, pantalla rayada o rota, marcos pelados, manchas
+- desperfectos. Revisa CADA foto con lupa: pantalla (rayas, grietas, manchas, píxeles), bordes y
+  esquinas del marco (golpes, picotazos, desconchones, pintura pelada), cristal trasero
+  (grietas, rayas), lentes de la cámara (rayas, cristal roto). Un móvil con picotazos o arañazos
+  visibles vale bastante menos al revender: no lo describas como "buen estado".
 - capturas de pantalla con la salud de la batería u otros datos
 - señales de estafa: fotos de catálogo o sacadas de internet, producto distinto al anunciado,
   precio absurdo, pide pagar fuera de la plataforma
-- si el producto parece realmente el modelo anunciado
+- si el producto parece realmente el modelo anunciado. Guía de cámaras traseras:
+  iPhone 14/15/16/17 normal y Plus = 2 cámaras; 14/15/16/17 Pro y Pro Max = 3 cámaras
+  en triángulo; 16e y 17 Air = 1 cámara. Si en las fotos se ve un número de cámaras que no
+  corresponde al modelo anunciado, el anuncio engaña.
 
 El precio ya lo valora otro sistema con datos actuales: NO opines sobre si el precio es alto o bajo
 y NO pongas alertas por el precio. Tampoco pongas alertas solo porque falte una foto concreta.
 
 Responde SOLO con un JSON con esta forma exacta:
 {{"nota_estado": número del 1 al 10 (10 = impecable y anuncio fiable; 1 = muy dañado o probable estafa),
+  "modelo_coincide": true, false o null (false solo si las fotos muestran claramente otro modelo),
   "bateria": número entero o null (solo si aparece en el texto o en una captura),
-  "desperfectos": [frases muy cortas],
+  "danos": "ninguno", "leves", "moderados" o "graves"
+     (leves = marcas pequeñas que casi no se ven; moderados = arañazos o picotazos que se ven
+      a simple vista; graves = grietas, cristal roto, golpes fuertes o abolladuras),
+  "desperfectos": [frases muy cortas, una por desperfecto, diciendo dónde está],
   "alertas": [frases muy cortas sobre estafa o problemas graves; vacío si no hay],
   "resumen": "una frase corta en español"}}"""
 
@@ -713,7 +745,7 @@ def analizar_con_ia(sesion, a, b):
         producto=f"iPhone {a.modelo}", titulo=a.titulo, precio=a.precio, plataforma=a.plataforma,
         mercado=MERCADO.mediana(a.modelo, a.almacenamiento) if MERCADO else "?",
         estado=a.estado or "no indicado", descripcion=(a.descripcion or "sin descripción")[:2000])}]
-    for url in a.fotos[:4]:
+    for url in a.fotos[:5]:
         foto = descargar_foto(sesion, url)
         if foto:
             partes.append(foto)
@@ -757,7 +789,19 @@ def analizar_con_ia(sesion, a, b):
 
 def combinar_con_ia(a, b, datos):
     a.ia = datos
-    nota = 0.6 * a.nota_reglas + 0.4 * datos["nota_estado"]
+    if datos.get("modelo_coincide") is False:
+        a.nota = 1.0  # las fotos son de otro modelo: no se avisa
+        a.negativos.append("Las fotos no son del modelo anunciado")
+        return
+    # Parte de la nota por reglas y la sube o baja según lo que la IA ve en las fotos
+    nota = a.nota_reglas + (datos["nota_estado"] - 7) * 0.5
+    danos = plegar(str(datos.get("danos") or "")).strip()
+    if danos in PUNTOS_DANOS:
+        nota += PUNTOS_DANOS[danos]
+        if danos != "ninguno":
+            a.negativos.append(f"Daños {danos} en las fotos")
+        else:
+            a.positivos.append("Sin daños visibles")
     if a.bateria is None and b.get("bateria") and isinstance(datos.get("bateria"), (int, float)):
         a.bateria = int(datos["bateria"])
         extra, motivo = ajuste_bateria(a.bateria)
@@ -794,6 +838,8 @@ def mensaje(a, b):
     ]
     if a.estado:
         lineas.append(f"🏷️ Estado: {e(a.estado)}")
+    if a.valoraciones is not None:
+        lineas.append(f"⭐ Vendedor: {a.estrellas:.1f}/5 ({a.valoraciones} valoraciones)")
     if a.lugar:
         lineas.append(f"📍 {e(a.lugar)}")
     if a.positivos:
@@ -911,12 +957,19 @@ def evaluar(sesion, a, b):
         time.sleep(random.uniform(1.5, 3))
         if descartado_por_texto(a):
             return None
+        if a.valoraciones is not None and a.valoraciones < MIN_VALORACIONES:
+            return None  # vendedor con pocas valoraciones
+        if a.estrellas is not None and a.valoraciones and a.estrellas < MIN_ESTRELLAS:
+            return None  # vendedor mal valorado
     if puntuar_reglas(a, b) is None:
         return None
     if a.nota_reglas >= NOTA_PARA_ANALIZAR_CON_IA and IA.disponible():
         datos = analizar_con_ia(sesion, a, b)
         if datos:
             combinar_con_ia(a, b, datos)
+    if a.ia is None and a.nota_reglas < NOTA_MINIMA_SIN_IA:
+        # sin revisar las fotos no nos fiamos: no llega a aviso
+        a.nota = min(a.nota, NOTA_MINIMA_AVISO - 0.1)
     return a.nota
 
 
