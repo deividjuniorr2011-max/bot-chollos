@@ -187,16 +187,17 @@ ESTAFA_PUNTOS = {
 RE_TELEFONO = re.compile(r'(?<!\d)(?:\+?34[\s.-]?)?[67]\d{2}[\s.-]?\d{3}[\s.-]?\d{3}(?!\d)')
 RE_EMAIL = re.compile(r'[\w.+-]+@[\w-]+\.[\w.]+')
 
-# Precio de reventa recomendado: entre un 5 % y un 10 % por debajo del habitual, para vender rápido.
+# Precio de reventa recomendado: entre un 5 % y un 7 % por debajo del habitual, para vender rápido.
 # La ganancia se calcula con el más bajo (el peor caso).
 FACTOR_REVENTA_MAX = 0.95
-FACTOR_REVENTA_MIN = 0.90
+FACTOR_REVENTA_MIN = 0.93
 FACTOR_REVENTA_RAPIDA = FACTOR_REVENTA_MIN
 
 # Oferta al vendedor (regateando fuerte)
+OFERTA_SI_YA_BARATO = 0.85  # ya está un 20 % o más por debajo del habitual: ofrece un 15 % menos
 OFERTA_NORMAL = 0.80        # precio normal: ofrece un 20 % menos
-OFERTA_SI_YA_BARATO = 0.90  # ya está un 20 % o más por debajo del habitual: ofrece un 10 % menos
-OFERTA_MINIMA = 0.75        # nunca ofrezcas menos del 75 % (ofertas ridículas se rechazan)
+OFERTA_SI_CARO = 0.75       # por encima del precio habitual: hasta un 25 % menos
+OFERTA_MINIMA = 0.72        # nunca ofrezcas menos del 72 % (por debajo casi nadie contesta)
 GANANCIA_MINIMA = 80        # € que quieres ganar como mínimo por móvil (avisos, "máx." y filtro de la web)
 
 # Reglas de puntuación por palabras: palabra -> puntos
@@ -652,7 +653,7 @@ def precio_oferta(precio, habitual):
     if habitual and precio <= habitual * 0.80:
         factor = OFERTA_SI_YA_BARATO
     elif habitual and precio > habitual:
-        factor = max(OFERTA_MINIMA, min(OFERTA_NORMAL, habitual * 0.85 / precio))
+        factor = max(OFERTA_SI_CARO, min(OFERTA_NORMAL, habitual * 0.85 / precio))
     else:
         factor = OFERTA_NORMAL
     oferta = int(precio * factor // 5 * 5)
