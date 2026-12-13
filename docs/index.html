@@ -99,6 +99,7 @@
       <div class="chips" id="chips"></div>
       <div class="spacer"></div>
       <label class="tog"><input type="checkbox" id="soloRebajas"> Solo rebajados ≥15 %</label>
+      <label class="tog"><input type="checkbox" id="soloGanancia"> Solo si ofertando gano ≥<span id="gmin">80</span> €</label>
       <label class="tog"><input type="checkbox" id="verPiezas"> Ver piezas y rotos</label>
       <input type="search" id="buscar" placeholder="Buscar (ej. 256, azul)…">
       <select id="orden">
@@ -113,9 +114,9 @@
       <thead><tr>
         <th>Artículo</th><th>Detectado</th><th>Últimos precios</th>
         <th class="num">Precio</th><th class="num">Habitual</th><th class="num">Variación</th>
-        <th class="num" title="Precio recomendado para revenderlo rápido: un 3 % por debajo del habitual">Revender a</th>
-        <th class="num" title="Lo que te queda tras pagar el anuncio, la protección y el envío">Ganancia</th>
-        <th class="num" title="Precio recomendado para ofrecer al vendedor, y lo que ganarías si lo acepta">Ofrecer</th>
+        <th class="num" title="Precio para revenderlo rápido: entre un 5 % y un 10 % por debajo del habitual">Revender a</th>
+        <th class="num" title="Lo que te queda vendiendo al precio más bajo del rango, tras pagar anuncio, protección y envío">Ganancia</th>
+        <th class="num" title="Oferta recomendada al vendedor, lo que ganarías si la acepta y lo máximo que deberías pagar">Ofrecer</th>
         <th class="num">Nota bot</th><th>Vendedor</th><th></th>
       </tr></thead>
       <tbody id="filas"><tr><td colspan="12" class="empty">Cargando anuncios…</td></tr></tbody>
@@ -151,6 +152,7 @@
     var h = Math.floor(m / 60);
     return "hace " + h + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
   }
+  function gmin() { return (datos && datos.resumen && datos.resumen.ganancia_minima) || 80; }
   function gen(modelo) { return String(modelo || "").split(" ")[0].replace(/e$/, ""); }
   function nombre(x) {
     var m = String(x.modelo || "").replace(/\b\w/g, function (c) { return c.toUpperCase(); });
@@ -186,6 +188,7 @@
       if (filtroGen !== "Todos" && gen(x.modelo) !== filtroGen) return false;
       if (!verPiezas && x.pieza) return false;
       if (soloRebajas && !(x.variacion != null && x.variacion <= -15)) return false;
+      if ($("soloGanancia").checked && !(x.ganancia_oferta != null && x.ganancia_oferta >= gmin())) return false;
       if (q && (x.titulo + " " + nombre(x)).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
@@ -211,7 +214,7 @@
         (x.sospechoso ? '<span class="tag s" title="Muy por debajo del precio habitual: revisa bien, puede ser estafa">sospechoso</span>' : "") +
         (x.estafa ? '<span class="tag p" title="' + esc(x.estafa) + '">posible estafa</span>' : "");
       var g = x.ganancia, ganHtml = g == null ? '<span class="muted">—</span>' :
-        '<span class="var ' + (g >= 40 ? "down" : g > 0 ? "" : "up") + '">' + (g > 0 ? "+" : "") + euros(g) + "</span>";
+        '<span class="var ' + (g >= gmin() ? "down" : g > 0 ? "" : "up") + '">' + (g > 0 ? "+" : "") + euros(g) + "</span>";
       var serie = (datos.series || {})[x.modelo];
       return "<tr>" +
         '<td class="c-item"><div class="item">' +
@@ -223,11 +226,12 @@
         '<td class="num c-price"><span class="price">' + euros(x.precio) + "</span></td>" +
         '<td class="num c-hab muted">' + euros(x.habitual) + "</td>" +
         '<td class="num c-var">' + varHtml + "</td>" +
-        '<td class="num c-rev muted">' + euros(x.reventa) + "</td>" +
+        '<td class="num c-rev muted">' + (x.reventa == null ? "—" : (x.reventa_max ? Math.round(x.reventa) + "–" + euros(x.reventa_max) : euros(x.reventa))) + "</td>" +
         '<td class="num c-gan">' + ganHtml + "</td>" +
         '<td class="num c-ofe">' + (x.oferta == null ? '<span class="muted">—</span>' :
           '<span class="price">' + euros(x.oferta) + '</span><div class="sub" style="text-align:inherit">gana ' +
-          (x.ganancia_oferta > 0 ? "+" : "") + euros(x.ganancia_oferta) + "</div>") + "</td>" +
+          (x.ganancia_oferta > 0 ? "+" : "") + euros(x.ganancia_oferta) +
+          (x.maximo != null ? " · máx. " + euros(x.maximo) : "") + "</div>") + "</td>" +
         '<td class="num c-nota">' + notaHtml + "</td>" +
         '<td class="c-seller muted">' + esc(x.vendedor || "") + "</td>" +
         '<td class="c-link"><a class="btn" href="' + esc(x.url) + '" target="_blank" rel="noopener">Ver →</a></td>' +
@@ -241,10 +245,11 @@
     var min = act ? Math.round((Date.now() - act.getTime()) / 60000) : null;
     $("stats").innerHTML = "<b>" + (r.ultimas_24h || 0) + "</b> iPhone en 24 h · <b>" + (r.rebajados_15 || 0) +
       "</b> a más de un 15 % por debajo · actualizado " + (min == null ? "—" : min < 1 ? "ahora" : "hace " + min + " min");
+    $("gmin").textContent = gmin();
     $("live").className = "live" + (min != null && min > 20 ? " stale" : "");
     $("live").textContent = min != null && min > 20 ? "Sin datos nuevos" : "En directo";
     $("foot").textContent = "Datos de Vinted leídos por tu bot cada ~5 minutos. Precio habitual = mediana de los últimos 7 días " +
-      "para ese modelo (sin precios absurdos). «Revender a» = precio para venderlo rápido (un 3 % por debajo del habitual); «Ganancia» = lo que te queda tras pagar anuncio, protección y envío; «Ofrecer» = oferta recomendada al vendedor y lo que ganarías si la acepta. Nota del bot: 5 = precio normal de mercado, 7–8 = buena compra o chollo, 9–10 = chollazo. Pasa el ratón por la nota para ver el motivo. Revisa siempre el anuncio antes de comprar.";
+      "para ese modelo (sin precios absurdos). «Revender a» = rango para venderlo rápido (5–10 % por debajo del habitual); «Ganancia» = lo que te queda vendiendo al precio más bajo del rango, tras pagar anuncio, protección y envío; «Ofrecer» = primera oferta al vendedor, lo que ganarías si la acepta y «máx.» = lo más que puedes pagar regateando para ganar al menos tu ganancia mínima. Nota del bot: 5 = precio normal de mercado, 7–8 = buena compra o chollo, 9–10 = chollazo. Pasa el ratón por la nota para ver el motivo. Revisa siempre el anuncio antes de comprar.";
   }
 
   function cargar(i) {
@@ -260,7 +265,7 @@
     var b = e.target.closest(".chip"); if (!b) return;
     filtroGen = b.getAttribute("data-g"); pintarChips(); pintar();
   });
-  ["buscar", "soloRebajas", "verPiezas", "orden"].forEach(function (id) {
+  ["buscar", "soloRebajas", "soloGanancia", "verPiezas", "orden"].forEach(function (id) {
     $(id).addEventListener(id === "buscar" ? "input" : "change", pintar);
   });
   cargar();
