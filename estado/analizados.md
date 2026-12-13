@@ -1,9 +1,12 @@
 # Anuncios analizados por el bot
 
-Los últimos 7, el más reciente arriba. Nota mínima para avisar: 5.5.
+Los últimos 10, el más reciente arriba. Nota mínima para avisar: 5.5.
 
 | Hora | iPhone | Precio | Vendedor | Nota | Daños | Lo que vio la IA | Resultado | Anuncio |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13/12 20:10 | iPhone 15 pro | 400 € (Vinted) | 4.9★ (50) | 4.2 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204614047-iphone-15-pro) |
+| 13/12 20:10 | iPhone 15 | 430 € (Vinted) | 4.9★ (258) | 1.4 |  |  | Poco margen o mala descripción (nota baja por reglas) | [ver](https://www.vinted.es/items/11204650253-iphone-15-noir) |
+| 13/12 20:10 | iPhone 14 plus 128 | 300 € (Vinted) | 3.0★ (20) | — |  |  | Vendedor mal valorado (3.0★) | [ver](https://www.vinted.es/items/11204634637-iphone-14-plus-128) |
 | 13/12 20:05 | iPhone 14 | 135 € (Vinted) | 4.7★ (39) | — |  |  | Precio sospechosamente bajo o modelo sin precio de mercado | [ver](https://www.vinted.es/items/11204525695-iphone-14-noir) |
 | 13/12 20:05 | iPhone 14 128 | 300 € (Vinted) | 0.0★ (0) | — |  |  | Vendedor con pocas valoraciones (0) | [ver](https://www.vinted.es/items/11204585162-vendo-iphone-14-128-gb-nero) |
 | 13/12 20:01 | iPhone 16 | 290 € (Vinted) | 4.1★ (28) | — |  |  | Vendedor mal valorado (4.1★) | [ver](https://www.vinted.es/items/11204495233-iphone-16) |
