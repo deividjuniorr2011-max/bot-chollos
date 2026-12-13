@@ -14,7 +14,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { max-width: 1180px; margin: 0 auto; padding: 22px 16px 8px; display: flex;
+  header { max-width: 1560px; margin: 0 auto; padding: 22px 16px 8px; display: flex;
            flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
   h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
   h1 span { color: var(--green); }
@@ -26,7 +26,7 @@
   @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(61,220,132,0); } 100% { box-shadow: 0 0 0 0 rgba(61,220,132,0); } }
   .stats { color: var(--muted); font-size: 13px; }
   .stats b { color: var(--text); }
-  main { max-width: 1180px; margin: 0 auto; padding: 8px 16px 40px; }
+  main { max-width: 1560px; margin: 0 auto; padding: 8px 16px 40px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px;
              border-bottom: 1px solid var(--line); }
@@ -41,12 +41,15 @@
   label.tog { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
-       color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+       color: var(--muted); padding: 10px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   th.num, td.num { text-align: right; }
-  td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
   tr:hover td { background: rgba(255,255,255,.02); }
-  .item { display: flex; gap: 10px; align-items: center; min-width: 220px; }
+  .item { display: flex; gap: 10px; align-items: center; min-width: 200px; }
+  .ofe .sub { max-width: none; white-space: nowrap; line-height: 1.35; }
+  @media (max-width: 1450px) and (min-width: 761px) { .c-spark { display: none; } }
+  @media (max-width: 1250px) and (min-width: 761px) { .c-seller, .c-when { display: none; } .sub { max-width: 190px; } }
   .thumb { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; background: #0a0f0d; flex: none; }
   .name { font-weight: 600; }
   .sub { color: var(--muted); font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -112,12 +115,12 @@
     </div>
     <div class="scroll"><table>
       <thead><tr>
-        <th>Artículo</th><th>Detectado</th><th>Últimos precios</th>
+        <th>Artículo</th><th class="c-when">Detectado</th><th class="c-spark">Últimos precios</th>
         <th class="num">Precio</th><th class="num">Habitual</th><th class="num">Variación</th>
-        <th class="num" title="Precio para revenderlo rápido: entre un 5 % y un 10 % por debajo del habitual">Revender a</th>
+        <th class="num" title="Precio para revenderlo rápido: entre un 5 % y un 7 % por debajo del habitual">Revender a</th>
         <th class="num" title="Lo que te queda vendiendo al precio más bajo del rango, tras pagar anuncio, protección y envío">Ganancia</th>
         <th class="num" title="Oferta recomendada al vendedor, lo que ganarías si la acepta y lo máximo que deberías pagar">Ofrecer</th>
-        <th class="num">Nota bot</th><th>Vendedor</th><th></th>
+        <th class="num">Nota bot</th><th class="c-seller">Vendedor</th><th></th>
       </tr></thead>
       <tbody id="filas"><tr><td colspan="12" class="empty">Cargando anuncios…</td></tr></tbody>
     </table></div>
@@ -228,12 +231,12 @@
         '<td class="num c-var">' + varHtml + "</td>" +
         '<td class="num c-rev muted">' + (x.reventa == null ? "—" : (x.reventa_max ? Math.round(x.reventa) + "–" + euros(x.reventa_max) : euros(x.reventa))) + "</td>" +
         '<td class="num c-gan">' + ganHtml + "</td>" +
-        '<td class="num c-ofe">' + (x.oferta == null ? '<span class="muted">—</span>' :
-          '<span class="price">' + euros(x.oferta) + '</span><div class="sub" style="text-align:inherit">gana ' +
-          (x.ganancia_oferta > 0 ? "+" : "") + euros(x.ganancia_oferta) +
-          (x.maximo != null ? " · máx. " + euros(x.maximo) : "") + "</div>") + "</td>" +
+        '<td class="num c-ofe ofe">' + (x.oferta == null ? '<span class="muted">—</span>' :
+          '<span class="price">' + euros(x.oferta) + '</span><div class="sub">gana ' +
+          (x.ganancia_oferta > 0 ? "+" : "") + euros(x.ganancia_oferta) + "</div>" +
+          (x.maximo != null ? '<div class="sub">máx. ' + euros(x.maximo) + "</div>" : "")) + "</td>" +
         '<td class="num c-nota">' + notaHtml + "</td>" +
-        '<td class="c-seller muted">' + esc(x.vendedor || "") + "</td>" +
+        '<td class="c-seller muted">' + (/\(0\)$/.test(x.vendedor || "") ? "sin valoraciones" : esc(x.vendedor || "")) + "</td>" +
         '<td class="c-link"><a class="btn" href="' + esc(x.url) + '" target="_blank" rel="noopener">Ver →</a></td>' +
         "</tr>";
     }).join("");
@@ -249,7 +252,7 @@
     $("live").className = "live" + (min != null && min > 20 ? " stale" : "");
     $("live").textContent = min != null && min > 20 ? "Sin datos nuevos" : "En directo";
     $("foot").textContent = "Datos de Vinted leídos por tu bot cada ~5 minutos. Precio habitual = mediana de los últimos 7 días " +
-      "para ese modelo (sin precios absurdos). «Revender a» = rango para venderlo rápido (5–10 % por debajo del habitual); «Ganancia» = lo que te queda vendiendo al precio más bajo del rango, tras pagar anuncio, protección y envío; «Ofrecer» = primera oferta al vendedor, lo que ganarías si la acepta y «máx.» = lo más que puedes pagar regateando para ganar al menos tu ganancia mínima. Nota del bot: 5 = precio normal de mercado, 7–8 = buena compra o chollo, 9–10 = chollazo. Pasa el ratón por la nota para ver el motivo. Revisa siempre el anuncio antes de comprar.";
+      "para ese modelo (sin precios absurdos). «Revender a» = rango para venderlo rápido (5–7 % por debajo del habitual); «Ganancia» = lo que te queda vendiendo al precio más bajo del rango, tras pagar anuncio, protección y envío; «Ofrecer» = primera oferta al vendedor, lo que ganarías si la acepta y «máx.» = lo más que puedes pagar regateando para ganar al menos tu ganancia mínima. Nota del bot: 5 = precio normal de mercado, 7–8 = buena compra o chollo, 9–10 = chollazo. Pasa el ratón por la nota para ver el motivo. Revisa siempre el anuncio antes de comprar.";
   }
 
   function cargar(i) {
