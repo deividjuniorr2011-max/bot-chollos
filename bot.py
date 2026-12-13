@@ -1,0 +1,1086 @@
+#!/usr/bin/env python3
+"""
+Bot de chollos para Vinted y Wallapop (versión 2).
+
+Cada pocos minutos busca los anuncios más recientes, les pone una nota del 1 al 10
+y te avisa por Telegram de los mejores:
+  1. Reglas (gratis, todos los anuncios): margen de beneficio, batería leída
+     en el texto, palabras buenas ("factura") y malas ("arañazo", "pantalla cambiada").
+  2. IA de Google Gemini (gratis, solo los que sacan buena nota): mira las fotos
+     y la descripción y busca desperfectos o señales de estafa.
+  3. Cada noche te manda el ranking de los mejores anuncios del día.
+
+Uso:
+    python bot.py            -> arranca el bot
+    python bot.py --chatid   -> muestra tu chat_id de Telegram
+    python bot.py --prueba   -> mensaje de prueba + una ronda que te enseña las notas, sin guardar nada
+    python bot.py --una-ronda -> una sola ronda y termina (lo usa GitHub Actions cada 5 minutos)
+"""
+
+import base64
+import html
+import json
+import os
+import random
+import re
+import sys
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+try:
+    from curl_cffi import requests as http_lib  # se hace pasar por Chrome: menos bloqueos
+    USA_CURL_CFFI = True
+except ImportError:
+    import requests as http_lib
+    USA_CURL_CFFI = False
+
+CARPETA = Path(__file__).resolve().parent
+
+
+def cargar_claves():
+    """Lee claves.env (TELEGRAM_TOKEN=..., etc.) si existe."""
+    archivo = CARPETA / "claves.env"
+    if archivo.exists():
+        for linea in archivo.read_text(encoding="utf-8").splitlines():
+            linea = linea.strip()
+            if linea and not linea.startswith("#") and "=" in linea:
+                k, v = linea.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+cargar_claves()
+
+# =====================================================================
+#  CONFIGURACIÓN: cambia solo esta parte
+#  (las claves secretas van en claves.env, no aquí)
+# =====================================================================
+
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+
+# Modelo de Gemini. Si Google lo retira, cambia el nombre (ver aistudio.google.com).
+GEMINI_MODELO = os.environ.get("GEMINI_MODELO") or "gemini-flash-latest"
+GEMINI_MODELO_RESERVA = os.environ.get("GEMINI_MODELO_RESERVA") or "gemini-flash-lite-latest"
+MAX_ANALISIS_IA_POR_DIA = 150   # por debajo del límite gratuito de Google
+SEGUNDOS_ENTRE_ANALISIS_IA = 8
+
+# Tu ciudad: Zaragoza. Los anuncios a menos de RADIO_LOCAL_KM suben puntos
+# (puedes ir a verlo y pagarlo en mano).
+LATITUD = 41.6488
+LONGITUD = -0.8891
+CIUDAD = "Zaragoza"
+RADIO_LOCAL_KM = 30
+
+MINUTOS_ENTRE_RONDAS = 4        # no bajes de 3
+ZONA_HORARIA = "Europe/Madrid"
+
+NOTA_PARA_ANALIZAR_CON_IA = 5.5  # solo los que pasan esta nota por reglas van a la IA
+NOTA_MINIMA_AVISO = 6.0          # no te avisa de nada por debajo
+HORA_RESUMEN_DIARIO = 21         # ranking del día a esta hora (None para desactivar)
+
+# ---- Qué iPhones buscar ----
+GENERACIONES = ["14", "15", "16", "17"]   # iPhone 14 o más nuevos (incluye Plus, Pro, Pro Max, e, Air)
+PRECIO_MIN = 120    # por debajo casi siempre es funda, roto o estafa
+PRECIO_MAX = 450    # precio anunciado máximo
+# Modelos que no quieres aunque salgan baratos, por ejemplo ["14 plus"]
+MODELOS_EXCLUIDOS = []
+
+# Precio realista de reventa = mediana de lo que se pide en Wallapop x este factor
+# (los vendedores piden más de lo que acaban cobrando)
+FACTOR_PRECIO_VENTA = 0.93
+HORAS_ENTRE_ESTUDIOS_DE_MERCADO = 12
+
+# Precios medianos de partida (Wallapop, 13/12/2026). El bot los actualiza solo.
+MERCADO_INICIAL = {
+    "14": 280, "14 plus": 354, "14 pro": 400, "14 pro max": 449,
+    "15": 400, "15 plus": 440, "15 pro": 505, "15 pro max": 614,
+    "16e": 410, "16": 550, "16 plus": 602, "16 pro": 630, "16 pro max": 749,
+    "17": 759, "17 air": 699, "17e": 740, "17 pro": 985, "17 pro max": 1048,
+}
+
+# ---- Puntos extra (suman o restan a la nota) ----
+PUNTOS_WALLAPOP_CON_ENVIO = 0.8
+PUNTOS_EN_MI_CIUDAD = 1.0
+PUNTOS_WALLAPOP_SIN_ENVIO_LEJOS = -2.5   # no lo puedes comprar salvo que viajes
+PUNTOS_VINTED_ADMITE_OFERTAS = 0.2       # Vinted siempre deja hacer ofertas
+PUNTOS_NEGOCIABLE = 0.7
+PUNTOS_PRECIO_FIJO = -0.8
+PUNTOS_GARANTIA_WALLAPOP = 0.5
+
+PALABRAS_NEGOCIABLE = ["negociable", "acepto ofertas", "escucho ofertas", "abierto a ofertas",
+                       "admito ofertas", "hablamos", "se puede hablar", "algo negociable",
+                       "precio a convenir", "haz tu oferta", "ofertas razonables"]
+PALABRAS_PRECIO_FIJO = ["precio fijo", "no negociable", "no acepto ofertas", "no rebajo",
+                        "no se rebaja", "precio cerrado", "abstenerse ofertas",
+                        "abstenganse ofertas", "no hago rebajas", "precio innegociable"]
+
+# Palabras que descartan cualquier anuncio (título o descripción)
+EXCLUIR_SIEMPRE = [
+    "roto", "rota", "piezas", "despiece", "para reparar", "no funciona",
+    "averiado", "averiada", "bloqueado", "bloqueada", "pantalla rota",
+    "face id no", "sin face id", "busco", "compro", "cambio por",
+    "solo caja", "caja vacia", "replica", "clon", "imitacion",
+    "icloud activado", "cuenta icloud", "reportado", "lista negra", "solo placa",
+    "placa base", "chasis", "tapa trasera", "carcasa trasera", "android", "apariencia",
+    "aspecto de iphone", "tipo iphone", "estilo iphone", "convertido", "housing", "copia",
+    "1 1", "dummy", "maqueta", "fake", "riparatore", "per tecnico", "para tecnico",
+    "despiezar", "reparacion", "modulo", "lcd", "rotto", "rotta", "casse", "cassee",
+    "partido", "partida", "estropeado", "estropeada",
+]
+
+# Si el título EMPIEZA por una de estas palabras, es una pieza o accesorio, no un móvil
+EMPIEZA_POR_PIEZA = ["pantalla", "chasis", "carcasa", "bateria", "camara", "tapa", "funda",
+                     "cristal", "placa", "modulo", "lcd", "altavoz", "conector", "cable",
+                     "cargador", "protector", "lote", "caja"]
+
+# Precio sospechoso: si cuesta menos que este % del precio de mercado, casi seguro es
+# estafa, robado, imitación o pieza. Por debajo de PRECIO_SOSPECHOSO se descarta;
+# entre ese valor y PRECIO_RARO se avisa con penalización.
+PRECIO_SOSPECHOSO = 0.55
+PRECIO_RARO = 0.65
+
+# Reglas de puntuación por palabras: palabra -> puntos
+PALABRAS_PUNTOS = {
+    "factura": 0.6, "garantia": 0.6, "con caja": 0.2, "caja original": 0.2,
+    "libre de icloud": 0.3, "impecable": 0.4, "como nuevo": 0.4,
+    "sin aranazos": 0.4, "sin rayas": 0.4, "siempre con funda": 0.3,
+    "protector": 0.1, "urge": 0.3, "urgente": 0.3, "me mudo": 0.3,
+    "bateria nueva": 0.4, "bateria cambiada": 0.2,
+    "aranazo": -0.6, "aranazos": -0.6, "rayado": -0.6, "rayada": -0.6,
+    "rayones": -0.6, "marcas de uso": -0.4, "golpe": -0.9, "golpes": -0.9,
+    "abolladura": -1.0, "desconchon": -0.6, "pantalla cambiada": -1.5,
+    "pantalla no original": -1.5, "pieza desconocida": -1.5,
+    "no original": -1.2, "camara no funciona": -3, "sin cargador": -0.1,
+    "esim": -0.3, "solo esim": -1.0, "version americana": -1.0, "usa": -0.3,
+}
+
+# Palabras que delatan un anuncio de Vinted de otro país (Francia, Italia, Portugal...)
+PALABRAS_EXTRANJERO = ["batterie", "etat", "tres bon", "avec", "seule", "vendu", "neuf",
+                       "blanc", "noir", "go", "batteria", "ottimo", "stato", "nero", "bianco",
+                       "per", "com caixa", "telemovel"]
+
+USAR_VINTED = True
+USAR_WALLAPOP = True
+
+# Gastos aproximados al comprar en Vinted (si la web no da el total)
+VINTED_PROTECCION_PCT = 0.05
+VINTED_PROTECCION_FIJA = 0.70
+VINTED_ENVIO = 4.0
+
+# =====================================================================
+#  A partir de aquí no hace falta tocar nada
+# =====================================================================
+
+CARPETA_ESTADO = CARPETA / "estado"   # memoria del bot (en GitHub se guarda en el repositorio)
+CARPETA_ESTADO.mkdir(exist_ok=True)
+ARCHIVO_VISTOS = CARPETA_ESTADO / "vistos.json"
+ARCHIVO_DIA = CARPETA_ESTADO / "hoy.json"
+ARCHIVO_MERCADO = CARPETA_ESTADO / "mercado.json"
+ARCHIVO_IA = CARPETA_ESTADO / "ia.json"
+BUSQUEDAS = [{"nombre": f"iPhone {g}", "texto": f"iphone {g}", "min": PRECIO_MIN,
+              "max": PRECIO_MAX, "bateria": True} for g in GENERACIONES]
+MAX_VISTOS = 15000
+VINTED_BASE = "https://www.vinted.es"
+WALLAPOP_API = "https://api.wallapop.com/api/v3/search"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+TZ = ZoneInfo(ZONA_HORARIA)
+
+
+@dataclass
+class Anuncio:
+    id: str
+    plataforma: str
+    titulo: str
+    precio: float
+    url: str
+    fotos: list = field(default_factory=list)
+    lugar: str = ""
+    descripcion: str = ""
+    estado: str = ""
+    precio_total: float | None = None
+    modelo: str | None = None          # "14 pro", "15", "16e"...
+    almacenamiento: str | None = None  # "128", "256", "1tb"...
+    envio: bool | None = None          # Wallapop: el vendedor acepta envíos
+    distancia_km: float | None = None  # Wallapop: distancia a tu ciudad
+    garantia: bool = False
+    venta: float | None = None         # precio realista de reventa
+    # se rellenan al puntuar
+    nota: float = 0.0
+    nota_reglas: float = 0.0
+    bateria: int | None = None
+    positivos: list = field(default_factory=list)
+    negativos: list = field(default_factory=list)
+    ia: dict | None = None
+
+
+class Bloqueado(Exception):
+    pass
+
+
+def ahora():
+    return datetime.now(TZ)
+
+
+def log(msg):
+    print(f"[{ahora():%d/%m %H:%M:%S}] {msg}", flush=True)
+
+
+def plegar(texto):
+    """Minúsculas y sin tildes, conservando símbolos (para leer '87 %')."""
+    return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower()
+
+
+def normalizar(texto):
+    """Solo letras y números separados por espacios, para buscar palabras."""
+    t = "".join(c if c.isalnum() else " " for c in plegar(texto))
+    return " " + " ".join(t.split()) + " "
+
+
+def contiene_palabra(texto_norm, palabra):
+    p = normalizar(palabra).strip()
+    if not p:
+        return False
+    if len(p) <= 3 or p.isdigit():
+        return f" {p} " in texto_norm
+    return p in texto_norm
+
+
+def nueva_sesion():
+    if USA_CURL_CFFI:
+        s = http_lib.Session(impersonate="chrome")
+    else:
+        s = http_lib.Session()
+        s.headers["User-Agent"] = UA
+    s.headers["Accept-Language"] = "es-ES,es;q=0.9"
+    return s
+
+
+def a_numero(valor):
+    if isinstance(valor, dict):
+        valor = valor.get("amount")
+    try:
+        return float(str(valor).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
+# ------------------------- Modelo y distancia ------------------------
+
+RE_MODELO = re.compile(r'iphone\s*(1[4-9])\s*(e\b|air\b)?\s*(pro\s*max|pro|plus|max|air)?')
+RE_ALMACENAMIENTO = re.compile(r'\b(64|128|256|512)\s*(?:gb|g|gigas?)?\b|\b(1)\s*tb\b')
+
+
+def detectar_modelo(texto):
+    """'iPhone 14 Pro Max 256GB' -> '14 pro max'; 'iPhone 16e' -> '16e'."""
+    m = RE_MODELO.search(plegar(texto))
+    if not m:
+        return None
+    gen, suf = m.group(1), (m.group(2) or "").strip()
+    var = (m.group(3) or "").replace(" ", "")
+    if suf == "e":
+        return f"{gen}e"
+    if suf == "air" or var == "air":
+        return f"{gen} air"
+    var = {"promax": "pro max", "max": "pro max", "pro": "pro", "plus": "plus"}.get(var, "")
+    return f"{gen} {var}".strip()
+
+
+def detectar_almacenamiento(texto):
+    m = RE_ALMACENAMIENTO.search(plegar(texto))
+    if not m:
+        return None
+    return m.group(1) if m.group(1) else "1tb"
+
+
+def distancia_km(lat, lon):
+    from math import asin, cos, radians, sin, sqrt
+    if lat is None or lon is None:
+        return None
+    dlat, dlon = radians(lat - LATITUD), radians(lon - LONGITUD)
+    h = sin(dlat / 2) ** 2 + cos(radians(LATITUD)) * cos(radians(lat)) * sin(dlon / 2) ** 2
+    return 2 * 6371 * asin(sqrt(h))
+
+
+# ----------------------------- Wallapop ------------------------------
+
+def buscar_wallapop(sesion, b):
+    params = {
+        "source": "search_box", "keywords": b["texto"], "order_by": "newest",
+        "latitude": LATITUD, "longitude": LONGITUD,
+        "min_sale_price": b["min"], "max_sale_price": b["max"],
+    }
+    headers = {"Accept": "application/json, text/plain, */*", "X-DeviceOS": "0",
+               "Origin": "https://es.wallapop.com", "Referer": "https://es.wallapop.com/"}
+    r = sesion.get(WALLAPOP_API, params=params, headers=headers, timeout=25)
+    if r.status_code in (403, 429):
+        raise Bloqueado(f"Wallapop respondió {r.status_code}")
+    r.raise_for_status()
+    datos = r.json()
+    items = (((datos.get("data") or {}).get("section") or {}).get("payload") or {}).get("items")
+    if items is None:
+        items = datos.get("search_objects") or []
+    anuncios = []
+    for it in items:
+        precio = a_numero(it.get("price"))
+        if precio is None or not it.get("id"):
+            continue
+        fotos = []
+        for img in it.get("images") or []:
+            if isinstance(img, dict):
+                urls = img.get("urls") or {}
+                u = urls.get("big") or urls.get("medium") or urls.get("small")
+                if u:
+                    fotos.append(u)
+        if (it.get("reserved") or {}).get("flag"):
+            continue  # reservado: ya no se puede comprar
+        slug = it.get("web_slug") or it.get("id")
+        loc = it.get("location") or {}
+        envio = it.get("shipping") or {}
+        anuncios.append(Anuncio(
+            id=f"wallapop:{it['id']}", plataforma="Wallapop",
+            titulo=it.get("title", ""), precio=precio,
+            url=f"https://es.wallapop.com/item/{slug}", fotos=fotos,
+            lugar=loc.get("city", ""),
+            descripcion=it.get("description", "") or "",
+            envio=bool(envio.get("item_is_shippable") and envio.get("user_allows_shipping")),
+            distancia_km=distancia_km(loc.get("latitude"), loc.get("longitude")),
+            garantia=bool((it.get("has_warranty") or {}).get("flag")),
+        ))
+    return anuncios
+
+
+# ------------------------------ Vinted -------------------------------
+
+RE_VINTED_IMG = re.compile(r'<img\b[^>]*data-testid="product-item-id-(\d+)--image--img"[^>]*>')
+RE_VINTED_ATTR = re.compile(r'\b(src|alt)="([^"]*)"')
+RE_VINTED_PRECIO = re.compile(r'(\d+(?:[.,]\d{1,2})?)\s*€')
+RE_VINTED_CAMPOS = re.compile(r',\s*(?:marca|brand|modelo|model|estado|condition|talla|size)\s*:', re.I)
+RE_VINTED_FOTO_GRANDE = re.compile(r'https://images\d*\.vinted\.net/t/[^"\\\s]+?/f800/[^"\\\s]+')
+RE_LDJSON = re.compile(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', re.S)
+
+
+def preparar_vinted(sesion):
+    sesion.get(VINTED_BASE + "/", timeout=25)
+
+
+def buscar_vinted(sesion, b):
+    """Lee la página de búsqueda de Vinted (filtrada por precio y ordenada por novedad)."""
+    params = {"search_text": b["texto"], "order": "newest_first",
+              "price_from": b["min"], "price_to": b["max"], "currency": "EUR"}
+    r = sesion.get(VINTED_BASE + "/catalog", params=params, timeout=25)
+    if r.status_code in (403, 429):
+        raise Bloqueado(f"Vinted respondió {r.status_code}")
+    r.raise_for_status()
+    pagina = r.text
+    slugs = dict(re.findall(r'href="/items/(\d+)-([^"?]+)', pagina))
+    anuncios, vistos = [], set()
+    for m in RE_VINTED_IMG.finditer(pagina):
+        item_id = m.group(1)
+        if item_id in vistos:
+            continue
+        vistos.add(item_id)
+        attrs = dict(RE_VINTED_ATTR.findall(m.group(0)))
+        alt = html.unescape(attrs.get("alt", ""))
+        # alt = "Título, marca: Apple, modelo: iPhone 13, estado: Muy bueno, 200.00 €, 210.70 €"
+        precios = [a_numero(p) for p in RE_VINTED_PRECIO.findall(alt)]
+        if not precios:
+            continue
+        sin_precios = RE_VINTED_PRECIO.sub("", alt).strip(" ,")
+        titulo = RE_VINTED_CAMPOS.split(sin_precios, maxsplit=1)[0].strip()
+        detalle = sin_precios[len(titulo):].strip(" ,")
+        m_estado = re.search(r'(?:estado|condition)\s*:\s*([^,]+)', detalle, re.I)
+        slug = slugs.get(item_id)
+        foto = html.unescape(attrs.get("src", ""))
+        anuncios.append(Anuncio(
+            id=f"vinted:{item_id}", plataforma="Vinted", titulo=titulo,
+            precio=precios[0],
+            url=f"{VINTED_BASE}/items/{item_id}" + (f"-{slug}" if slug else ""),
+            fotos=[foto] if foto else [],
+            estado=m_estado.group(1).strip() if m_estado else "",
+            precio_total=precios[1] if len(precios) > 1 else None,
+        ))
+    return anuncios
+
+
+def completar_vinted(sesion, a):
+    """Abre el anuncio de Vinted para leer la descripción y las fotos grandes."""
+    r = sesion.get(a.url, timeout=25)
+    if r.status_code in (403, 429):
+        raise Bloqueado(f"Vinted respondió {r.status_code}")
+    if r.status_code != 200:
+        return
+    pagina = r.text
+    for bloque in RE_LDJSON.findall(pagina):
+        try:
+            datos = json.loads(bloque)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(datos, dict) and datos.get("@type") == "Product":
+            a.descripcion = datos.get("description") or a.descripcion
+            break
+    fotos = []
+    for u in RE_VINTED_FOTO_GRANDE.findall(pagina):
+        u = html.unescape(u)
+        if u not in fotos:
+            fotos.append(u)
+    if fotos:
+        a.fotos = fotos[:5]
+
+
+# ----------------------------- Filtros -------------------------------
+
+def encaja(a, b):
+    """Filtro rápido: precio, que sea un iPhone 14 o más nuevo, y palabras prohibidas."""
+    if not (b["min"] <= a.precio <= b["max"]):
+        return False
+    a.modelo = detectar_modelo(a.titulo)
+    if not a.modelo or a.modelo.split()[0].rstrip("e") not in GENERACIONES:
+        return False
+    if a.modelo in [plegar(m) for m in MODELOS_EXCLUIDOS]:
+        return False
+    titulo_norm = normalizar(a.titulo).strip()
+    if any(titulo_norm.startswith(p) for p in EMPIEZA_POR_PIEZA):
+        return False
+    a.almacenamiento = detectar_almacenamiento(a.titulo + " " + a.descripcion)
+    return not descartado_por_texto(a)
+
+
+def descartado_por_texto(a):
+    todo = normalizar(a.titulo + " " + a.descripcion)
+    return any(contiene_palabra(todo, p) for p in EXCLUIR_SIEMPRE)
+
+
+# ------------------------- Estudio de mercado ------------------------
+
+class Mercado:
+    """Precio mediano que se pide en Wallapop por cada modelo (y capacidad)."""
+
+    def __init__(self):
+        datos = leer_json(ARCHIVO_MERCADO, {})
+        self.fecha = datos.get("fecha", 0)
+        self.modelos = datos.get("modelos") or dict(MERCADO_INICIAL)
+        self.modelos_alm = datos.get("modelos_alm") or {}
+
+    def caducado(self):
+        return time.time() - self.fecha > HORAS_ENTRE_ESTUDIOS_DE_MERCADO * 3600
+
+    def actualizar(self, sesion):
+        from statistics import median
+        precios, precios_alm = {}, {}
+        headers = {"Accept": "application/json", "X-DeviceOS": "0",
+                   "Origin": "https://es.wallapop.com", "Referer": "https://es.wallapop.com/"}
+        for gen in GENERACIONES:
+            params = {"source": "search_box", "keywords": f"iphone {gen}", "order_by": "newest",
+                      "latitude": LATITUD, "longitude": LONGITUD,
+                      "min_sale_price": 100, "max_sale_price": 2500}
+            siguiente = None
+            for _ in range(3):  # 3 páginas de 40 anuncios por generación
+                try:
+                    r = sesion.get(WALLAPOP_API, params={"next_page": siguiente} if siguiente else params,
+                                   headers=headers, timeout=25)
+                    if r.status_code != 200:
+                        break
+                    datos = r.json()
+                except Exception:
+                    break
+                items = (((datos.get("data") or {}).get("section") or {}).get("payload") or {}).get("items") or []
+                for it in items:
+                    a = Anuncio(id="", plataforma="Wallapop", titulo=it.get("title", ""),
+                                precio=a_numero(it.get("price")) or 0, url="",
+                                descripcion=it.get("description", "") or "")
+                    modelo = detectar_modelo(a.titulo)
+                    if not modelo or not a.precio or descartado_por_texto(a):
+                        continue
+                    precios.setdefault(modelo, []).append(a.precio)
+                    alm = detectar_almacenamiento(a.titulo)
+                    if alm:
+                        precios_alm.setdefault(f"{modelo}|{alm}", []).append(a.precio)
+                siguiente = (datos.get("meta") or {}).get("next_page")
+                if not siguiente:
+                    break
+                time.sleep(random.uniform(2, 4))
+        nuevos = {k: round(median(v)) for k, v in precios.items() if len(v) >= 5}
+        if len(nuevos) >= 4:  # solo si el estudio ha salido bien
+            self.modelos.update(nuevos)
+            self.modelos_alm = {k: round(median(v)) for k, v in precios_alm.items() if len(v) >= 5}
+            self.fecha = time.time()
+            guardar_json(ARCHIVO_MERCADO, {"fecha": self.fecha, "modelos": self.modelos,
+                                           "modelos_alm": self.modelos_alm})
+            log("Mercado actualizado: " + ", ".join(f"{k} {v} €" for k, v in sorted(nuevos.items())))
+        else:
+            log("No se pudo actualizar el mercado; uso los últimos precios conocidos.")
+
+    def mediana(self, modelo, almacenamiento=None):
+        if almacenamiento and f"{modelo}|{almacenamiento}" in self.modelos_alm:
+            return self.modelos_alm[f"{modelo}|{almacenamiento}"]
+        return self.modelos.get(modelo)
+
+
+MERCADO = None  # se crea en main()
+
+
+# --------------------------- Puntuación ------------------------------
+
+RE_BATERIA = [
+    re.compile(r'(?:bateria|bat\.?|battery|salud)[^0-9%]{0,30}?(\d{2,3})\s*%'),
+    re.compile(r'(\d{2,3})\s*%[^0-9%]{0,25}?(?:bateria|bat\b|battery|salud)'),
+    re.compile(r'(?:bateria|bat\.?|battery)\s*(?:al|del|de)?\s*(\d{2,3})\b'),
+]
+
+
+def leer_bateria(texto):
+    t = plegar(texto)
+    for patron in RE_BATERIA:
+        for m in patron.finditer(t):
+            v = int(m.group(1))
+            if 50 <= v <= 100:
+                return v
+    return None
+
+
+def ajuste_bateria(bat):
+    if bat is None:
+        return 0.0, None
+    if bat >= 95:
+        return 1.2, f"Batería {bat} %"
+    if bat >= 90:
+        return 0.9, f"Batería {bat} %"
+    if bat >= 85:
+        return 0.3, f"Batería {bat} %"
+    if bat >= 80:
+        return -0.6, f"Batería {bat} % (justa)"
+    return -1.8, f"Batería {bat} % (baja: vale menos)"
+
+
+def coste_total(a):
+    if a.plataforma == "Vinted":
+        if a.precio_total:
+            return a.precio_total + VINTED_ENVIO
+        return a.precio * (1 + VINTED_PROTECCION_PCT) + VINTED_PROTECCION_FIJA + VINTED_ENVIO
+    return a.precio
+
+
+def interpolar(x, puntos):
+    """Interpola linealmente en una lista [(x, y), ...] ordenada por x."""
+    if x <= puntos[0][0]:
+        return puntos[0][1]
+    for (x1, y1), (x2, y2) in zip(puntos, puntos[1:]):
+        if x <= x2:
+            return y1 + (y2 - y1) * (x - x1) / (x2 - x1)
+    return puntos[-1][1]
+
+
+def puntuar_reglas(a, b):
+    """Nota de 1 a 10 sin IA: margen de beneficio + batería + palabras + envío/ciudad."""
+    mediana = MERCADO.mediana(a.modelo, a.almacenamiento) if MERCADO else MERCADO_INICIAL.get(a.modelo)
+    if not mediana:
+        return None
+    a.venta = round(mediana * FACTOR_PRECIO_VENTA)
+    proporcion = a.precio / mediana
+    if proporcion < PRECIO_SOSPECHOSO:
+        return None  # demasiado barato para ser verdad
+    coste = coste_total(a)
+    margen = (a.venta - coste) / coste if coste else 0
+    # El precio por sí solo da como mucho un 7,5: el resto lo ganan batería, estado y fotos
+    nota = interpolar(margen, [(0.0, 1.5), (0.10, 3.5), (0.20, 5.0), (0.30, 6.0),
+                               (0.45, 7.0), (0.60, 7.5)])
+    a.positivos, a.negativos = [], []
+    texto = normalizar(a.titulo + " " + a.descripcion)
+    if proporcion < PRECIO_RARO:
+        nota -= 1.5
+        a.negativos.append(f"Precio sospechoso ({proporcion:.0%} del mercado)")
+    # Dónde está y si se puede enviar
+    if a.plataforma == "Wallapop":
+        if a.distancia_km is not None and a.distancia_km <= RADIO_LOCAL_KM:
+            nota += PUNTOS_EN_MI_CIUDAD
+            a.positivos.append(f"En {CIUDAD} ({a.distancia_km:.0f} km)")
+        elif a.envio:
+            nota += PUNTOS_WALLAPOP_CON_ENVIO
+            a.positivos.append("Envío activado")
+        else:
+            nota += PUNTOS_WALLAPOP_SIN_ENVIO_LEJOS
+            lejos = f" y a {a.distancia_km:.0f} km" if a.distancia_km is not None else ""
+            a.negativos.append(f"Sin envío{lejos}")
+        if a.garantia:
+            nota += PUNTOS_GARANTIA_WALLAPOP
+            a.positivos.append("Con garantía")
+    elif a.plataforma == "Vinted":
+        nota += PUNTOS_VINTED_ADMITE_OFERTAS
+    # ¿Se puede regatear?
+    if any(contiene_palabra(texto, p) for p in PALABRAS_PRECIO_FIJO):
+        nota += PUNTOS_PRECIO_FIJO
+        a.negativos.append("Precio fijo")
+    elif any(contiene_palabra(texto, p) for p in PALABRAS_NEGOCIABLE):
+        nota += PUNTOS_NEGOCIABLE
+        a.positivos.append("Negociable")
+    elif a.plataforma == "Vinted":
+        a.positivos.append("Admite ofertas")
+    for palabra, puntos in PALABRAS_PUNTOS.items():
+        if contiene_palabra(texto, palabra):
+            nota += puntos
+            (a.positivos if puntos > 0 else a.negativos).append(palabra)
+    if b.get("bateria"):
+        a.bateria = leer_bateria(a.titulo + " " + a.descripcion)
+        extra, motivo = ajuste_bateria(a.bateria)
+        nota += extra
+        if motivo:
+            (a.positivos if extra > 0 else a.negativos).append(motivo)
+    # Vinted mezcla anuncios de otros países: envío más caro y lento, peor para reclamar
+    if a.plataforma == "Vinted" and sum(contiene_palabra(texto, p) for p in PALABRAS_EXTRANJERO) >= 1:
+        nota -= 0.7
+        a.negativos.append("parece de otro país")
+    if a.estado:
+        e = plegar(a.estado)
+        if "nuevo" in e:
+            nota += 0.4
+        elif "satisfactorio" in e:
+            nota -= 0.6
+    a.nota_reglas = round(max(1.0, min(10.0, nota)), 1)
+    a.nota = a.nota_reglas
+    return a.nota
+
+
+# ------------------------------ IA (Gemini) --------------------------
+
+class ContadorIA:
+    def __init__(self):
+        self.dia = ahora().date()
+        self.usados = 0
+        self.pausa_hasta = 0.0
+        self.ultimo = 0.0
+
+    def disponible(self):
+        if not GEMINI_API_KEY:
+            return False
+        if ahora().date() != self.dia:
+            self.dia, self.usados = ahora().date(), 0
+        return self.usados < MAX_ANALISIS_IA_POR_DIA and time.time() >= self.pausa_hasta
+
+
+IA = ContadorIA()
+
+PROMPT_IA = """Eres un experto en compraventa de electrónica de segunda mano en España.
+Analiza este anuncio de "{producto}" que alguien quiere comprar para revender.
+
+Título: {titulo}
+Precio: {precio:.0f} € ({plataforma}). Precio normal de este modelo hoy en Wallapop: unos {mercado} €.
+Estado declarado: {estado}
+Descripción: {descripcion}
+
+Mira con atención las fotos adjuntas:
+- desperfectos: arañazos, golpes, grietas, pantalla rayada o rota, marcos pelados, manchas
+- capturas de pantalla con la salud de la batería u otros datos
+- señales de estafa: fotos de catálogo o sacadas de internet, producto distinto al anunciado,
+  precio absurdo, pide pagar fuera de la plataforma
+- si el producto parece realmente el modelo anunciado
+
+El precio ya lo valora otro sistema con datos actuales: NO opines sobre si el precio es alto o bajo
+y NO pongas alertas por el precio. Tampoco pongas alertas solo porque falte una foto concreta.
+
+Responde SOLO con un JSON con esta forma exacta:
+{{"nota_estado": número del 1 al 10 (10 = impecable y anuncio fiable; 1 = muy dañado o probable estafa),
+  "bateria": número entero o null (solo si aparece en el texto o en una captura),
+  "desperfectos": [frases muy cortas],
+  "alertas": [frases muy cortas sobre estafa o problemas graves; vacío si no hay],
+  "resumen": "una frase corta en español"}}"""
+
+
+def descargar_foto(sesion, url):
+    try:
+        r = sesion.get(url, timeout=20)
+        if r.status_code != 200 or len(r.content) > 4_000_000:
+            return None
+        tipo = (r.headers.get("content-type") or "").split(";")[0].strip()
+        if not tipo.startswith("image/"):
+            tipo = "image/webp" if ".webp" in url else "image/jpeg"
+        return {"inline_data": {"mime_type": tipo, "data": base64.b64encode(r.content).decode()}}
+    except Exception:
+        return None
+
+
+def analizar_con_ia(sesion, a, b):
+    espera = SEGUNDOS_ENTRE_ANALISIS_IA - (time.time() - IA.ultimo)
+    if espera > 0:
+        time.sleep(espera)
+    partes = [{"text": PROMPT_IA.format(
+        producto=f"iPhone {a.modelo}", titulo=a.titulo, precio=a.precio, plataforma=a.plataforma,
+        mercado=MERCADO.mediana(a.modelo, a.almacenamiento) if MERCADO else "?",
+        estado=a.estado or "no indicado", descripcion=(a.descripcion or "sin descripción")[:2000])}]
+    for url in a.fotos[:4]:
+        foto = descargar_foto(sesion, url)
+        if foto:
+            partes.append(foto)
+    cuerpo = {"contents": [{"parts": partes}],
+              "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}
+    IA.ultimo = time.time()
+    r = None
+    for modelo in (GEMINI_MODELO, GEMINI_MODELO_RESERVA):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+        try:
+            r = sesion.post(url, json=cuerpo, timeout=90,
+                            headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"})
+        except Exception as e:
+            log(f"IA: no se pudo conectar ({e})")
+            r = None
+            continue
+        IA.usados += 1
+        if r.status_code not in (500, 503):  # 503 = saturado: probar el modelo de reserva
+            break
+    if r is None:
+        return None
+    if r.status_code == 429:
+        IA.pausa_hasta = time.time() + 3600
+        log("IA: límite gratuito alcanzado; sigo solo con reglas durante 1 hora.")
+        return None
+    if r.status_code != 200:
+        log(f"IA: error {r.status_code}: {r.text[:200]}")
+        if r.status_code in (400, 403, 404):
+            IA.pausa_hasta = time.time() + 6 * 3600  # clave o modelo mal: no insistir
+        return None
+    try:
+        texto = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        texto = texto.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
+        datos = json.loads(texto)
+        datos["nota_estado"] = float(datos.get("nota_estado", 5))
+        return datos
+    except Exception as e:
+        log(f"IA: respuesta no válida ({e})")
+        return None
+
+
+def combinar_con_ia(a, b, datos):
+    a.ia = datos
+    nota = 0.6 * a.nota_reglas + 0.4 * datos["nota_estado"]
+    if a.bateria is None and b.get("bateria") and isinstance(datos.get("bateria"), (int, float)):
+        a.bateria = int(datos["bateria"])
+        extra, motivo = ajuste_bateria(a.bateria)
+        nota += extra
+        if motivo:
+            (a.positivos if extra > 0 else a.negativos).append(motivo + " (foto)")
+    if datos.get("alertas"):
+        nota -= 1.5
+    a.nota = round(max(1.0, min(10.0, nota)), 1)
+
+
+# ----------------------------- Telegram ------------------------------
+
+def etiqueta(nota):
+    if nota >= 8.5:
+        return "🔥🔥 CHOLLAZO"
+    if nota >= 7.0:
+        return "🔥 CHOLLO"
+    return "👍 Interesante"
+
+
+def mensaje(a, b):
+    coste = coste_total(a)
+    e = html.escape
+    lineas = [
+        f"<b>{etiqueta(a.nota)} · {a.nota:.1f}/10 · iPhone {e(a.modelo.title())}"
+        + (f" {a.almacenamiento.upper() if a.almacenamiento == '1tb' else a.almacenamiento + ' GB'}"
+           if a.almacenamiento else "") + "</b>",
+        e(a.titulo[:120]),
+        "",
+        f"💶 <b>{a.precio:.0f} €</b> en {a.plataforma}"
+        + (f" (≈{coste:.0f} € con protección y envío)" if a.plataforma == "Vinted" else ""),
+        f"📈 Beneficio estimado: ~{a.venta - coste:.0f} € (se vende por unos {a.venta:.0f} €)",
+    ]
+    if a.estado:
+        lineas.append(f"🏷️ Estado: {e(a.estado)}")
+    if a.lugar:
+        lineas.append(f"📍 {e(a.lugar)}")
+    if a.positivos:
+        lineas.append("✅ " + e(" · ".join(a.positivos[:5])))
+    if a.negativos:
+        lineas.append("⚠️ " + e(" · ".join(a.negativos[:5])))
+    if a.ia:
+        d = a.ia.get("desperfectos") or []
+        al = a.ia.get("alertas") or []
+        if d:
+            lineas.append("🔍 Fotos: " + e(", ".join(map(str, d[:4]))))
+        if al:
+            lineas.append("🚨 " + e(", ".join(map(str, al[:3]))))
+        if a.ia.get("resumen"):
+            lineas.append("🤖 " + e(str(a.ia["resumen"])[:160]))
+    else:
+        lineas.append("🤖 Sin análisis de fotos (solo reglas)")
+    lineas += ["", f'<a href="{e(a.url)}">Abrir anuncio</a>']
+    return "\n".join(lineas)
+
+
+def telegram(sesion, texto, foto=None):
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        log("Telegram sin configurar: aviso solo en pantalla.\n" + re.sub(r"<[^>]+>", "", texto))
+        return False
+    base = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
+    try:
+        if foto and len(texto) <= 1024:
+            r = sesion.post(base + "/sendPhoto", timeout=25, data={
+                "chat_id": TELEGRAM_CHAT_ID, "photo": foto, "caption": texto, "parse_mode": "HTML"})
+            if r.status_code == 200:
+                return True
+        r = sesion.post(base + "/sendMessage", timeout=25, data={
+            "chat_id": TELEGRAM_CHAT_ID, "text": texto, "parse_mode": "HTML",
+            "disable_web_page_preview": "false"})
+        if r.status_code != 200:
+            log(f"Telegram falló ({r.status_code}): {r.text[:200]}")
+        return r.status_code == 200
+    except Exception as e:
+        log(f"No se pudo enviar a Telegram: {e}")
+        return False
+
+
+def mostrar_chat_id():
+    if not TELEGRAM_TOKEN:
+        print("Primero pon el token de tu bot en claves.env (TELEGRAM_TOKEN=...).")
+        return
+    r = nueva_sesion().get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates", timeout=25)
+    chats = {}
+    for upd in r.json().get("result", []):
+        chat = (upd.get("message") or {}).get("chat") or {}
+        if chat.get("id"):
+            chats[chat["id"]] = chat.get("first_name") or chat.get("title") or ""
+    if not chats:
+        print("No hay mensajes. Escribe algo a tu bot en Telegram y vuelve a ejecutar esto.")
+    for cid, nombre in chats.items():
+        print(f"chat_id: {cid}   ({nombre})")
+
+
+# ------------------------- Memoria y ranking -------------------------
+
+def leer_json(ruta, defecto):
+    try:
+        return json.loads(ruta.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return defecto
+
+
+def guardar_json(ruta, datos):
+    tmp = ruta.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(ruta)
+
+
+def apuntar_del_dia(a, b):
+    hoy = ahora().date().isoformat()
+    dia = leer_json(ARCHIVO_DIA, {})
+    if dia.get("fecha") != hoy:
+        dia = {"fecha": hoy, "resumen_enviado": False, "anuncios": []}
+    dia["anuncios"].append({"nota": a.nota, "producto": f"iPhone {a.modelo}", "titulo": a.titulo[:80],
+                            "precio": a.precio, "plataforma": a.plataforma, "url": a.url})
+    guardar_json(ARCHIVO_DIA, dia)
+
+
+def resumen_diario(sesion):
+    if HORA_RESUMEN_DIARIO is None or ahora().hour < HORA_RESUMEN_DIARIO:
+        return
+    dia = leer_json(ARCHIVO_DIA, {})
+    hoy = ahora().date().isoformat()
+    if dia.get("fecha") != hoy:
+        dia = {"fecha": hoy, "resumen_enviado": False, "anuncios": []}
+    if dia.get("resumen_enviado"):
+        return
+    mejores = sorted(dia["anuncios"], key=lambda x: x["nota"], reverse=True)[:10]
+    if mejores:
+        lineas = [f"<b>🏆 Ranking de hoy ({len(dia['anuncios'])} avisos)</b>", ""]
+        for i, x in enumerate(mejores, 1):
+            lineas.append(f'{i}. <b>{x["nota"]:.1f}</b> · {html.escape(x["producto"])} · '
+                          f'{x["precio"]:.0f} € ({x["plataforma"]}) · '
+                          f'<a href="{html.escape(x["url"])}">ver</a>')
+        lineas += ["", "Ojo: los mejores pueden estar ya vendidos."]
+    else:
+        lineas = ["🏆 Hoy no ha salido ningún anuncio con nota suficiente."]
+    telegram(sesion, "\n".join(lineas))
+    dia["resumen_enviado"] = True
+    guardar_json(ARCHIVO_DIA, dia)
+
+
+# ---------------------------- Bucle principal ------------------------
+
+def evaluar(sesion, a, b):
+    """Completa, puntúa y (si merece la pena) analiza con IA un anuncio. Devuelve la nota."""
+    if a.plataforma == "Vinted":
+        completar_vinted(sesion, a)
+        time.sleep(random.uniform(1.5, 3))
+        if descartado_por_texto(a):
+            return None
+    if puntuar_reglas(a, b) is None:
+        return None
+    if a.nota_reglas >= NOTA_PARA_ANALIZAR_CON_IA and IA.disponible():
+        datos = analizar_con_ia(sesion, a, b)
+        if datos:
+            combinar_con_ia(a, b, datos)
+    return a.nota
+
+
+def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda=None):
+    """Revisa todas las búsquedas. Devuelve [(anuncio, búsqueda)] evaluados."""
+    resultados = []
+    fuentes = []
+    if USAR_WALLAPOP:
+        fuentes.append(("Wallapop", buscar_wallapop))
+    if USAR_VINTED:
+        fuentes.append(("Vinted", buscar_vinted))
+    for b in BUSQUEDAS:
+        for nombre, buscar in fuentes:
+            try:
+                anuncios = buscar(sesion, b)
+            except Bloqueado:
+                raise
+            except Exception as e:
+                log(f"{nombre} / {b['nombre']}: error ({e})")
+                continue
+            evaluados_aqui = 0
+            for a in anuncios:
+                if max_por_busqueda and evaluados_aqui >= max_por_busqueda:
+                    break
+                if a.id in vistos_set:
+                    continue
+                vistos_set.add(a.id)
+                if not evaluar_nuevos or not encaja(a, b):
+                    continue
+                evaluados_aqui += 1
+                try:
+                    nota = evaluar(sesion, a, b)
+                except Bloqueado:
+                    raise
+                except Exception as e:
+                    log(f"Error evaluando {a.url}: {e}")
+                    continue
+                if nota is None:
+                    continue
+                resultados.append((a, b))
+                if avisar and nota >= NOTA_MINIMA_AVISO:
+                    telegram(sesion, mensaje(a, b), a.fotos[0] if a.fotos else None)
+                    apuntar_del_dia(a, b)
+                    log(f"Aviso: {nota:.1f} · iPhone {a.modelo} · {a.precio:.0f} € · {a.url}")
+            time.sleep(random.uniform(2, 5))
+    return resultados
+
+
+def una_ronda(sesion):
+    """Modo GitHub Actions: una sola ronda, guarda la memoria y termina."""
+    estado_ia = leer_json(ARCHIVO_IA, {})
+    if estado_ia.get("fecha") == ahora().date().isoformat():
+        IA.usados = estado_ia.get("usados", 0)
+    IA.pausa_hasta = estado_ia.get("pausa_hasta", 0)
+
+    vistos = leer_json(ARCHIVO_VISTOS, None)
+    vistos_set = set(vistos or [])
+    try:
+        if vistos is None:
+            log("Primera ejecución: memorizando los anuncios actuales (no se avisan)...")
+            ronda(sesion, vistos_set, avisar=False, evaluar_nuevos=False)
+            guardar_json(ARCHIVO_VISTOS, list(vistos_set))
+            telegram(sesion, "🤖 Bot de chollos en marcha en GitHub. Reviso cada 5–20 min y te aviso "
+                             f"de los iPhone nuevos con nota ≥ {NOTA_MINIMA_AVISO:g}/10.")
+            return
+        antes = set(vistos_set)
+        res = ronda(sesion, vistos_set)
+        orden = vistos + [i for i in vistos_set if i not in antes]
+        guardar_json(ARCHIVO_VISTOS, orden[-MAX_VISTOS:])
+        avisos = sum(1 for a, _ in res if a.nota >= NOTA_MINIMA_AVISO)
+        log(f"Ronda hecha: {len(res)} nuevos evaluados, {avisos} avisos. IA hoy: {IA.usados}.")
+        resumen_diario(sesion)
+        if MERCADO.caducado():
+            MERCADO.actualizar(sesion)
+    except Bloqueado as e:
+        log(f"{e}. Lo intento en la próxima ronda.")
+    finally:
+        guardar_json(ARCHIVO_IA, {"fecha": ahora().date().isoformat(), "usados": IA.usados,
+                                  "pausa_hasta": IA.pausa_hasta})
+
+
+def main():
+    if "--chatid" in sys.argv:
+        mostrar_chat_id()
+        return
+
+    sesion = nueva_sesion()
+    if not USA_CURL_CFFI:
+        log("Aviso: instala curl_cffi (pip install curl_cffi) para que te bloqueen menos.")
+    if not GEMINI_API_KEY:
+        log("Sin GEMINI_API_KEY: puntúo solo con reglas, sin mirar las fotos.")
+    if USAR_VINTED:
+        try:
+            preparar_vinted(sesion)
+        except Exception as e:
+            log(f"No se pudo abrir Vinted: {e}")
+
+    global MERCADO
+    MERCADO = Mercado()
+    if MERCADO.caducado():
+        log("Estudiando precios de mercado en Wallapop (1-2 min)...")
+        MERCADO.actualizar(sesion)
+
+    if "--prueba" in sys.argv:
+        telegram(sesion, "✅ Prueba del bot de chollos: Telegram funciona.")
+        global MAX_ANALISIS_IA_POR_DIA
+        MAX_ANALISIS_IA_POR_DIA = min(MAX_ANALISIS_IA_POR_DIA, 3)  # en la prueba, pocas llamadas a la IA
+        res = ronda(sesion, set(), avisar=False, max_por_busqueda=4)
+        res.sort(key=lambda x: x[0].nota, reverse=True)
+        log(f"Prueba terminada: {len(res)} anuncios evaluados. Los 10 mejores ahora mismo:")
+        for a, b in res[:10]:
+            ia = " +IA" if a.ia else ""
+            log(f"  {a.nota:4.1f}{ia} | iPhone {a.modelo} | {a.plataforma} | {a.precio:.0f} € | "
+                f"{a.titulo[:45]} | {a.url}")
+        if res:
+            print("\nAsí se vería el primer aviso:\n" + re.sub(r"<[^>]+>", "", mensaje(*res[0])))
+        return
+
+    if "--una-ronda" in sys.argv:
+        una_ronda(sesion)
+        return
+
+    vistos = leer_json(ARCHIVO_VISTOS, None)
+    vistos_set = set(vistos or [])
+    if vistos is None:
+        log("Primera ejecución: memorizando los anuncios actuales (no se avisan)...")
+        ronda(sesion, vistos_set, avisar=False, evaluar_nuevos=False)
+        guardar_json(ARCHIVO_VISTOS, list(vistos_set))
+        telegram(sesion, f"🤖 Bot de chollos en marcha. Vigilo {len(BUSQUEDAS)} búsquedas cada "
+                         f"{MINUTOS_ENTRE_RONDAS} min y te aviso de los anuncios nuevos con nota "
+                         f"≥ {NOTA_MINIMA_AVISO:g}/10.")
+    orden = list(vistos or vistos_set)
+
+    espera_extra = 0
+    while True:
+        try:
+            antes = set(vistos_set)
+            res = ronda(sesion, vistos_set)
+            orden += [i for i in vistos_set if i not in antes]
+            orden = orden[-MAX_VISTOS:]
+            vistos_set = set(orden)
+            guardar_json(ARCHIVO_VISTOS, orden)
+            avisos = sum(1 for a, _ in res if a.nota >= NOTA_MINIMA_AVISO)
+            log(f"Ronda hecha: {len(res)} nuevos evaluados, {avisos} avisos. IA hoy: {IA.usados}.")
+            resumen_diario(sesion)
+            if MERCADO.caducado():
+                MERCADO.actualizar(sesion)
+            espera_extra = 0
+        except Bloqueado as e:
+            espera_extra = min(max(espera_extra * 2, 10), 60)
+            log(f"{e}. Pauso {espera_extra} min extra y renuevo la sesión.")
+            sesion = nueva_sesion()
+            try:
+                preparar_vinted(sesion)
+            except Exception:
+                pass
+        except KeyboardInterrupt:
+            raise
+        except Exception as e:
+            log(f"Error inesperado: {e}")
+        time.sleep((MINUTOS_ENTRE_RONDAS + espera_extra + random.uniform(0, 1.5)) * 60)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        log("Bot detenido.")
