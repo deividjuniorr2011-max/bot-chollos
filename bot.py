@@ -222,7 +222,7 @@ PALABRAS_EXTRANJERO = ["batterie", "etat", "tres bon", "avec", "seule", "vendu",
 
 USAR_VINTED = True
 # En GitHub, Wallapop bloquea al bot, así que allí se desactiva (ver bot.yml)
-USAR_WALLAPOP = os.environ.get("USAR_WALLAPOP", "si") != "no"
+USAR_WALLAPOP = os.environ.get("USAR_WALLAPOP", "si") != "si"
 
 # Gastos aproximados al comprar en Vinted (si la web no da el total)
 VINTED_PROTECCION_PCT = 0.05
