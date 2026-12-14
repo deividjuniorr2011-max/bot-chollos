@@ -1143,7 +1143,7 @@ class Web:
         ) + [f"{prefijo}|{modelo}"]
 
         # Compatibilidad: los registros antiguos pertenecen a Vinted.
-       if plataforma.lower() == "vinted":
+        if plataforma.lower() == "vinted":
             if alm:
                 claves.append(f"{modelo}|{alm}")
             claves.append(modelo)
