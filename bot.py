@@ -1130,20 +1130,39 @@ class Web:
         self.items = {x["id"]: x for x in datos.get("anuncios", [])}
         self.precios = leer_json(ARCHIVO_PRECIOS, {})  # "15 pro|128" -> [[segundos, precio], ...]
 
-    def habitual(self, modelo, alm):
-        """Mediana de Vinted (7 días) sin los precios absurdos de estafas y rotos."""
+   
+    def habitual(self, modelo, alm, plataforma="Vinted"):
+        """Calcula el precio habitual usando el histórico de cada plataforma."""
         from statistics import median
+
         mercado = MERCADO.mediana(modelo, alm) if MERCADO else MERCADO_INICIAL.get(modelo)
-        for clave in ([f"{modelo}|{alm}"] if alm else []) + [modelo]:
+
+        prefijo = plataforma.lower()
+        claves = (
+            [f"{prefijo}|{modelo}|{alm}"] if alm else []
+        ) + [f"{prefijo}|{modelo}"]
+
+        # Compatibilidad: los registros antiguos pertenecen a Vinted.
+        if plataforma == "Vinted":
+            if alm:
+                claves.append(f"{modelo}|{alm}")
+            claves.append(modelo)
+
+        for clave in claves:
             valores = [p for _, p in self.precios.get(clave, [])]
-            if mercado:  # fuera lo que cueste menos de la mitad del precio de mercado
+
+            if mercado:
                 valores = [p for p in valores if p >= mercado * 0.5]
+
             if len(valores) >= 5:
                 valores.sort()
-                corte = len(valores) // 10  # quita el 10 % más barato y el 10 % más caro
+                corte = len(valores) // 10
                 valores = valores[corte:len(valores) - corte] or valores
                 return round(median(valores)), clave
+
         return (round(mercado), "mercado") if mercado else (None, None)
+hecho
+
 
     def anadir(self, a):
         modelo = a.modelo or detectar_modelo(a.titulo)
@@ -1153,11 +1172,18 @@ class Web:
             return
         alm = a.almacenamiento or detectar_almacenamiento(a.titulo)
         pieza = es_pieza(a.titulo) or descartado_por_texto(a)
-        habitual, _ = self.habitual(modelo, alm)
-        if not pieza:  # las piezas y los rotos no cuentan para el precio habitual
+      
+        habitual, _ = self.habitual(modelo, alm, a.plataforma)
+        if not pieza:
             ahora_s = int(time.time())
-            for clave in ([f"{modelo}|{alm}"] if alm else []) + [modelo]:
+            prefijo = a.plataforma.lower()
+            claves = (
+                [f"{prefijo}|{modelo}|{alm}"] if alm else []
+            ) + [f"{prefijo}|{modelo}"]
+
+            for clave in claves:
                 self.precios.setdefault(clave, []).append([ahora_s, a.precio])
+
         variacion = round((a.precio - habitual) / habitual * 100, 1) if habitual else None
         self.items[a.id] = {
             "id": a.id, "t": int(time.time()), "plataforma": a.plataforma,
@@ -1201,7 +1227,7 @@ class Web:
                 senal = senales_estafa(Anuncio(id="", plataforma="", titulo=x["titulo"], precio=0, url=""))
                 if senal[0]:
                     x["estafa"] = "Posible estafa: " + senal[2][0]
-            habitual, _ = self.habitual(x["modelo"], x.get("alm"))
+           habitual, _ = self.habitual(x["modelo"], x.get("alm"), x.get("plataforma", "Vinted"))
             x["habitual"] = habitual
             x["variacion"] = round((x["precio"] - habitual) / habitual * 100, 1) if habitual else None
             x["sospechoso"] = bool(x["variacion"] is not None and x["variacion"] <= -45 and not x["pieza"])
@@ -1221,7 +1247,18 @@ class Web:
             else:
                 x["reventa"] = x["reventa_max"] = x["ganancia"] = x["oferta"] = None
                 x["ganancia_oferta"] = x["maximo"] = None
-        series = {k: [p for _, p in v[-20:]] for k, v in self.precios.items() if "|" not in k}
+        series = {}
+        for k, v in self.precios.items():
+            partes = k.split("|")
+
+            if len(partes) == 1:
+                series[k] = [p for _, p in v[-20:]]
+
+            elif len(partes) == 2 and partes[0] in ("vinted", "wallapop"):
+                plataforma, modelo = partes
+                if modelo not in series or plataforma == "vinted":
+                    series[modelo] = [p for _, p in v[-20:]]
+  
         dia = [x for x in anuncios if x["t"] >= ahora_s - 86400 and not x["pieza"]]
         guardar_json(ARCHIVO_WEB, {
             "actualizado": ahora().isoformat(timespec="seconds"),
