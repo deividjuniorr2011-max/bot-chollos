@@ -1143,7 +1143,7 @@ class Web:
         ) + [f"{prefijo}|{modelo}"]
 
         # Compatibilidad: los registros antiguos pertenecen a Vinted.
-        if plataforma == "Vinted":
+       if plataforma.lower() == "vinted":
             if alm:
                 claves.append(f"{modelo}|{alm}")
             claves.append(modelo)
@@ -1161,7 +1161,7 @@ class Web:
                 return round(median(valores)), clave
 
         return (round(mercado), "mercado") if mercado else (None, None)
-hecho
+
 
 
     def anadir(self, a):
@@ -1247,18 +1247,24 @@ hecho
             else:
                 x["reventa"] = x["reventa_max"] = x["ganancia"] = x["oferta"] = None
                 x["ganancia_oferta"] = x["maximo"] = None
-        series = {}
+          series = {}
+        series_antiguas = {}
+
         for k, v in self.precios.items():
             partes = k.split("|")
 
             if len(partes) == 1:
-                series[k] = [p for _, p in v[-20:]]
+                series_antiguas[k] = [p for _, p in v[-20:]]
 
             elif len(partes) == 2 and partes[0] in ("vinted", "wallapop"):
                 plataforma, modelo = partes
-                if modelo not in series or plataforma == "vinted":
+
+                if plataforma == "vinted" or modelo not in series:
                     series[modelo] = [p for _, p in v[-20:]]
-  
+
+        for modelo, valores in series_antiguas.items():
+            if modelo not in series:
+                series[modelo] = valores
         dia = [x for x in anuncios if x["t"] >= ahora_s - 86400 and not x["pieza"]]
         guardar_json(ARCHIVO_WEB, {
             "actualizado": ahora().isoformat(timespec="seconds"),
