@@ -1227,7 +1227,7 @@ class Web:
                 senal = senales_estafa(Anuncio(id="", plataforma="", titulo=x["titulo"], precio=0, url=""))
                 if senal[0]:
                     x["estafa"] = "Posible estafa: " + senal[2][0]
-           habitual, _ = self.habitual(x["modelo"], x.get("alm"), x.get("plataforma", "Vinted"))
+            habitual, _ = self.habitual(x["modelo"], x.get("alm"), x.get("plataforma", "Vinted"))
             x["habitual"] = habitual
             x["variacion"] = round((x["precio"] - habitual) / habitual * 100, 1) if habitual else None
             x["sospechoso"] = bool(x["variacion"] is not None and x["variacion"] <= -45 and not x["pieza"])
