@@ -134,10 +134,20 @@
   var params = new URLSearchParams(location.search);
   var owner = location.hostname.split(".")[0];
   var repo = location.pathname.split("/").filter(Boolean)[0] || "bot-chollos";
+  var RAW = "https://raw.githubusercontent.com/" + owner + "/" + repo + "/";
   var URLS = params.get("datos") ? [params.get("datos")] : [
-    "https://raw.githubusercontent.com/" + owner + "/" + repo + "/datos/estado/web.json",
-    "https://raw.githubusercontent.com/" + owner + "/" + repo + "/main/estado/web.json"
+    RAW + "datos/estado/web.json",
+    RAW + "main/estado/web.json"
   ];
+  // Para saltarse la caché de GitHub (hasta 5 min), pide primero cuál es la última versión
+  // de la rama "datos" y lee el archivo de esa versión exacta, que nunca está desfasado.
+  function ultimaVersion() {
+    if (params.get("datos")) return Promise.reject();
+    return fetch("https://api.github.com/repos/" + owner + "/" + repo + "/commits/datos",
+                 { headers: { Accept: "application/vnd.github.sha" }, cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function (sha) { if (!/^[0-9a-f]{40}$/.test(sha.trim())) throw new Error("sha"); return RAW + sha.trim() + "/estado/web.json"; });
+  }
 
   var datos = null, filtroGen = "Todos";
   var $ = function (id) { return document.getElementById(id); };
@@ -255,6 +265,13 @@
       "para ese modelo (sin precios absurdos). «Revender a» = rango para venderlo rápido (5–7 % por debajo del habitual); «Ganancia» = lo que te queda vendiendo al precio más bajo del rango, tras pagar anuncio, protección y envío; «Ofrecer» = primera oferta al vendedor, lo que ganarías si la acepta y «máx.» = lo más que puedes pagar regateando para ganar al menos tu ganancia mínima. Nota del bot: 5 = precio normal de mercado, 7–8 = buena compra o chollo, 9–10 = chollazo. Pasa el ratón por la nota para ver el motivo. Revisa siempre el anuncio antes de comprar.";
   }
 
+  function cargarFresco() {
+    ultimaVersion()
+      .then(function (url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); })
+      .then(function (d) { datos = d; pintarChips(); pintarCabecera(); pintar(); })
+      .catch(function () { cargar(0); });   // si GitHub limita las consultas, usa la copia normal
+  }
+
   function cargar(i) {
     i = i || 0;
     if (i >= URLS.length) { $("stats").textContent = "No se han podido cargar los datos todavía."; return; }
@@ -271,8 +288,8 @@
   ["buscar", "soloRebajas", "soloGanancia", "verPiezas", "orden"].forEach(function (id) {
     $(id).addEventListener(id === "buscar" ? "input" : "change", pintar);
   });
-  cargar();
-  setInterval(cargar, 60000);                       // recarga los datos cada minuto
+  cargarFresco();
+  setInterval(cargarFresco, 75000);                 // recarga los datos cada 75 s (GitHub permite 60 consultas/hora)
   setInterval(function () { if (datos) { pintarCabecera(); pintar(); } }, 30000);
 })();
 </script>
