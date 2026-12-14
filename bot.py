@@ -243,10 +243,12 @@ ARCHIVO_REGISTRO = CARPETA_ESTADO / "analizados.json"
 ARCHIVO_REGISTRO_MD = CARPETA_ESTADO / "analizados.md"   # tabla para leer en GitHub
 MAX_REGISTRO = 200
 _GENS = sorted(set(GENERACIONES) | (set(GENERACIONES_WEB) if WEB_ACTIVA else set()), key=int)
-BUSQUEDAS = [{"nombre": f"iPhone {g}", "texto": f"iphone {g}",
+# Una sola búsqueda "iphone" ordenada por novedad: trae los 96 anuncios más nuevos de golpe
+# (más rápido y con menos peticiones que buscar modelo a modelo). El modelo se saca del título.
+BUSQUEDAS = [{"nombre": "iPhone", "texto": "iphone",
               "min": min(PRECIO_MIN, WEB_PRECIO_MIN) if WEB_ACTIVA else PRECIO_MIN,
               "max": max(PRECIO_MAX, WEB_PRECIO_MAX) if WEB_ACTIVA else PRECIO_MAX,
-              "bateria": True} for g in _GENS]
+              "bateria": True}]
 ARCHIVO_WEB = CARPETA_ESTADO / "web.json"
 ARCHIVO_PRECIOS = CARPETA_ESTADO / "precios.json"
 MAX_VISTOS = 15000
@@ -1348,7 +1350,7 @@ def ronda(sesion, vistos_set, avisar=True, evaluar_nuevos=True, max_por_busqueda
                     telegram(sesion, mensaje(a, b), a.fotos[0] if a.fotos else None)
                     apuntar_del_dia(a, b)
                     log(f"Aviso: {nota:.1f} · iPhone {a.modelo} · {a.precio:.0f} € · {a.url}")
-            time.sleep(random.uniform(2, 5))
+            time.sleep(random.uniform(0.5, 1.5))
     ESTADO_WEBS["bloqueadas"] = bloqueadas
     if fuentes and bloqueadas >= {n for n, _ in fuentes}:
         raise Bloqueado("Todas las webs han bloqueado al bot")
