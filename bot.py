@@ -1247,7 +1247,7 @@ class Web:
             else:
                 x["reventa"] = x["reventa_max"] = x["ganancia"] = x["oferta"] = None
                 x["ganancia_oferta"] = x["maximo"] = None
-          series = {}
+        series = {}
         series_antiguas = {}
 
         for k, v in self.precios.items():
