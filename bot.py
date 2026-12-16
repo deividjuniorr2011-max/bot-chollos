@@ -109,12 +109,43 @@ DIAS_PRECIO_HABITUAL = 7    # el precio habitual es la mediana de los últimos 7
 FACTOR_PRECIO_VENTA = 0.93
 HORAS_ENTRE_ESTUDIOS_DE_MERCADO = 12
 
-# Precios medianos de partida (Wallapop, 13/12/2026). El bot los actualiza solo.
+# Medianas de Wallapop del estudio grande del 16/12/2026 (4.356 anuncios válidos).
+# Si el bot no puede entrar en Wallapop (en GitHub está bloqueado) usa estos precios.
+MERCADO_INICIAL_FECHA = 1797447300  # 16/12/2026 19:55
 MERCADO_INICIAL = {
-    "14": 280, "14 plus": 354, "14 pro": 400, "14 pro max": 449,
-    "15": 400, "15 plus": 440, "15 pro": 505, "15 pro max": 614,
-    "16e": 410, "16": 550, "16 plus": 602, "16 pro": 630, "16 pro max": 749,
-    "17": 759, "17 air": 699, "17e": 740, "17 pro": 985, "17 pro max": 1048,
+    "14": 297, "14 plus": 349, "14 pro": 399, "14 pro max": 450, "15": 395, "15 plus": 450,
+    "15 pro": 510, "15 pro max": 600, "16e": 450, "16": 550, "16 plus": 600, "16 pro": 650,
+    "16 pro max": 750, "17": 790, "17 air": 711, "17 pro": 965, "17 pro max": 1000,
+    "17e": 620,
+}
+MERCADO_INICIAL_ALM = {
+    "14|128": 290, "14|256": 350, "14 plus|128": 335, "14 plus|256": 350, "14 pro|128": 399,
+    "14 pro|256": 412, "14 pro max|128": 445, "14 pro max|256": 478, "14 pro max|512": 478,
+    "15|128": 385, "15|256": 427, "15 plus|128": 450, "15 plus|256": 470, "15 plus|512": 560,
+    "15 pro|128": 500, "15 pro|256": 550, "15 pro|512": 565, "15 pro max|256": 595,
+    "15 pro max|512": 620, "15 pro max|1tb": 899, "16e|128": 449, "16e|256": 483,
+    "16|128": 550, "16|256": 580, "16 plus|128": 600, "16 plus|256": 645, "16 plus|512": 795,
+    "16 pro|128": 600, "16 pro|256": 700, "16 pro max|256": 750, "16 pro max|512": 800,
+    "17|256": 790, "17 air|256": 710, "17 air|512": 949, "17 pro|256": 955,
+    "17 pro|512": 1069, "17 pro max|256": 995, "17 pro max|512": 1125,
+}
+
+# Precio al que se VENDE de verdad (no el que se pide): el 25 % más barato de Wallapop.
+# Los caros se quedan sin vender y suben la mediana; lo que se vende está por aquí.
+REVENTA_REAL = {
+    "14": 276, "14|128": 271, "14|256": 302, "14 plus": 300, "14 plus|128": 300,
+    "14 plus|256": 339, "14 pro": 360, "14 pro|128": 350, "14 pro|256": 367,
+    "14 pro max": 400, "14 pro max|128": 405, "14 pro max|256": 430, "14 pro max|512": 425,
+    "15": 362, "15|128": 369, "15|256": 400, "15 plus": 410, "15 plus|128": 400,
+    "15 plus|256": 450, "15 plus|512": 472, "15 pro": 480, "15 pro|128": 480,
+    "15 pro|256": 480, "15 pro|512": 500, "15 pro max": 564, "15 pro max|256": 550,
+    "15 pro max|512": 604, "15 pro max|1tb": 695, "16e": 411, "16e|128": 410, "16e|256": 435,
+    "16": 500, "16|128": 500, "16|256": 550, "16 plus": 570, "16 plus|128": 570,
+    "16 plus|256": 600, "16 plus|512": 700, "16 pro": 600, "16 pro|128": 590,
+    "16 pro|256": 650, "16 pro max": 720, "16 pro max|256": 720, "16 pro max|512": 800,
+    "17": 750, "17|256": 750, "17 air": 680, "17 air|256": 679, "17 air|512": 762,
+    "17 pro": 899, "17 pro|256": 890, "17 pro|512": 975, "17 pro max": 950,
+    "17 pro max|256": 950, "17 pro max|512": 1042,
 }
 
 # ---- Vendedor (Vinted) ----
@@ -222,7 +253,7 @@ PALABRAS_EXTRANJERO = ["batterie", "etat", "tres bon", "avec", "seule", "vendu",
 
 USAR_VINTED = True
 # En GitHub, Wallapop bloquea al bot, así que allí se desactiva (ver bot.yml)
-USAR_WALLAPOP = os.environ.get("USAR_WALLAPOP", "si") != "si"
+USAR_WALLAPOP = os.environ.get("USAR_WALLAPOP", "si") != "no"
 
 # Gastos aproximados al comprar en Vinted (si la web no da el total)
 VINTED_PROTECCION_PCT = 0.05
@@ -556,8 +587,14 @@ class Mercado:
     def __init__(self):
         datos = leer_json(ARCHIVO_MERCADO, {})
         self.fecha = datos.get("fecha", 0)
-        self.modelos = datos.get("modelos") or dict(MERCADO_INICIAL)
-        self.modelos_alm = datos.get("modelos_alm") or {}
+        if self.fecha < MERCADO_INICIAL_FECHA or not datos.get("modelos"):
+            # el estudio guardado es más viejo que los precios de referencia: no se usa
+            self.fecha = MERCADO_INICIAL_FECHA
+            self.modelos = dict(MERCADO_INICIAL)
+            self.modelos_alm = dict(MERCADO_INICIAL_ALM)
+        else:
+            self.modelos = datos["modelos"]
+            self.modelos_alm = datos.get("modelos_alm") or {}
 
     def caducado(self):
         return time.time() - self.fecha > HORAS_ENTRE_ESTUDIOS_DE_MERCADO * 3600
@@ -716,7 +753,8 @@ def puntuar_reglas(a, b):
     mediana = MERCADO.mediana(a.modelo, a.almacenamiento) if MERCADO else MERCADO_INICIAL.get(a.modelo)
     if not mediana:
         return None
-    a.venta = round(mediana * FACTOR_PRECIO_VENTA)
+    real = REVENTA_REAL.get(f"{a.modelo}|{a.almacenamiento}") or REVENTA_REAL.get(a.modelo)
+    a.venta = real if real else round(mediana * FACTOR_PRECIO_VENTA)
     proporcion = a.precio / mediana
     if proporcion < PRECIO_SOSPECHOSO:
         return None  # demasiado barato para ser verdad
@@ -1130,39 +1168,20 @@ class Web:
         self.items = {x["id"]: x for x in datos.get("anuncios", [])}
         self.precios = leer_json(ARCHIVO_PRECIOS, {})  # "15 pro|128" -> [[segundos, precio], ...]
 
-   
-    def habitual(self, modelo, alm, plataforma="Vinted"):
-        """Calcula el precio habitual usando el histórico de cada plataforma."""
+    def habitual(self, modelo, alm):
+        """Mediana de Vinted (7 días) sin los precios absurdos de estafas y rotos."""
         from statistics import median
-
         mercado = MERCADO.mediana(modelo, alm) if MERCADO else MERCADO_INICIAL.get(modelo)
-
-        prefijo = plataforma.lower()
-        claves = (
-            [f"{prefijo}|{modelo}|{alm}"] if alm else []
-        ) + [f"{prefijo}|{modelo}"]
-
-        # Compatibilidad: los registros antiguos pertenecen a Vinted.
-        if plataforma.lower() == "vinted":
-            if alm:
-                claves.append(f"{modelo}|{alm}")
-            claves.append(modelo)
-
-        for clave in claves:
+        for clave in ([f"{modelo}|{alm}"] if alm else []) + [modelo]:
             valores = [p for _, p in self.precios.get(clave, [])]
-
-            if mercado:
+            if mercado:  # fuera lo que cueste menos de la mitad del precio de mercado
                 valores = [p for p in valores if p >= mercado * 0.5]
-
             if len(valores) >= 5:
                 valores.sort()
-                corte = len(valores) // 10
+                corte = len(valores) // 10  # quita el 10 % más barato y el 10 % más caro
                 valores = valores[corte:len(valores) - corte] or valores
                 return round(median(valores)), clave
-
         return (round(mercado), "mercado") if mercado else (None, None)
-
-
 
     def anadir(self, a):
         modelo = a.modelo or detectar_modelo(a.titulo)
@@ -1172,18 +1191,11 @@ class Web:
             return
         alm = a.almacenamiento or detectar_almacenamiento(a.titulo)
         pieza = es_pieza(a.titulo) or descartado_por_texto(a)
-      
-        habitual, _ = self.habitual(modelo, alm, a.plataforma)
-        if not pieza:
+        habitual, _ = self.habitual(modelo, alm)
+        if not pieza:  # las piezas y los rotos no cuentan para el precio habitual
             ahora_s = int(time.time())
-            prefijo = a.plataforma.lower()
-            claves = (
-                [f"{prefijo}|{modelo}|{alm}"] if alm else []
-            ) + [f"{prefijo}|{modelo}"]
-
-            for clave in claves:
+            for clave in ([f"{modelo}|{alm}"] if alm else []) + [modelo]:
                 self.precios.setdefault(clave, []).append([ahora_s, a.precio])
-
         variacion = round((a.precio - habitual) / habitual * 100, 1) if habitual else None
         self.items[a.id] = {
             "id": a.id, "t": int(time.time()), "plataforma": a.plataforma,
@@ -1227,7 +1239,7 @@ class Web:
                 senal = senales_estafa(Anuncio(id="", plataforma="", titulo=x["titulo"], precio=0, url=""))
                 if senal[0]:
                     x["estafa"] = "Posible estafa: " + senal[2][0]
-            habitual, _ = self.habitual(x["modelo"], x.get("alm"), x.get("plataforma", "Vinted"))
+            habitual, _ = self.habitual(x["modelo"], x.get("alm"))
             x["habitual"] = habitual
             x["variacion"] = round((x["precio"] - habitual) / habitual * 100, 1) if habitual else None
             x["sospechoso"] = bool(x["variacion"] is not None and x["variacion"] <= -45 and not x["pieza"])
@@ -1235,6 +1247,10 @@ class Web:
                 # precio para revender rápido: un poco por debajo del habitual, redondeado a 5 €
                 reventa = int(round(habitual * FACTOR_REVENTA_MIN / 5) * 5)
                 x["reventa_max"] = int(round(habitual * FACTOR_REVENTA_MAX / 5) * 5)
+                real = REVENTA_REAL.get(f'{x["modelo"]}|{x.get("alm")}') or REVENTA_REAL.get(x["modelo"])
+                if real:  # nunca por encima de lo que se vende de verdad en Wallapop
+                    reventa = min(reventa, int(round(real / 5) * 5))
+                    x["reventa_max"] = max(reventa, min(x["reventa_max"], int(round(real * 1.03 / 5) * 5)))
                 if x["plataforma"] == "Vinted":
                     coste = (x.get("total") or x["precio"] * (1 + VINTED_PROTECCION_PCT) + VINTED_PROTECCION_FIJA) + VINTED_ENVIO
                 else:
@@ -1247,24 +1263,7 @@ class Web:
             else:
                 x["reventa"] = x["reventa_max"] = x["ganancia"] = x["oferta"] = None
                 x["ganancia_oferta"] = x["maximo"] = None
-        series = {}
-        series_antiguas = {}
-
-        for k, v in self.precios.items():
-            partes = k.split("|")
-
-            if len(partes) == 1:
-                series_antiguas[k] = [p for _, p in v[-20:]]
-
-            elif len(partes) == 2 and partes[0] in ("vinted", "wallapop"):
-                plataforma, modelo = partes
-
-                if plataforma == "vinted" or modelo not in series:
-                    series[modelo] = [p for _, p in v[-20:]]
-
-        for modelo, valores in series_antiguas.items():
-            if modelo not in series:
-                series[modelo] = valores
+        series = {k: [p for _, p in v[-20:]] for k, v in self.precios.items() if "|" not in k}
         dia = [x for x in anuncios if x["t"] >= ahora_s - 86400 and not x["pieza"]]
         guardar_json(ARCHIVO_WEB, {
             "actualizado": ahora().isoformat(timespec="seconds"),
