@@ -44,7 +44,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODELO: ${{ secrets.GEMINI_MODELO }}
-          USAR_WALLAPOP: "no"   # Wallapop bloquea a los servidores de GitHub
+          USAR_WALLAPOP: "si"   # Wallapop bloquea a los servidores de GitHub
         run: python bot.py --una-ronda
 
       - name: Guardar memoria
